@@ -1,5 +1,7 @@
 # 拾音手记
 
+**[直接下载最新 Android APK](https://github.com/hkysxm/whatstheinstrumenttttt/releases/latest/download/shiyin-debug.apk)** · [查看构建进度](https://github.com/hkysxm/whatstheinstrumenttttt/actions/workflows/android.yml)
+
 面向 Android 8.0（API 26）及以上设备的原生乐器录音器。本版本按上一轮对话的功能记录重建。离线运行，仅申请麦克风权限。
 
 ## 录音和回放
@@ -14,7 +16,15 @@
 
 默认尽可能使用设备的未处理采集源，否则使用语音识别采集源，并请求关闭可控降噪。实际处理取决于手机。支持 Android NoiseSuppressor 的设备提供环境降噪开关。系统算法可能同时削弱气声、起音和弱泛音。按乐器细分预设需要在同一设备、曲目和背景噪声下对比每类识别结果后再决定。
 
-## 构建
+## 自动构建
+
+推送到 `main` 或在 GitHub Actions 的 Android APK 页面选择 `main` 并点击 Run workflow，都会触发构建。签名校验通过后，工作流会将 `shiyin-debug.apk` 发布到 GitHub Releases。上方链接指向最新发布的安装包。
+
+默认情况下，每次云端构建都会生成新的调试密钥。Android 要求覆盖安装时签名一致。若需要卸载旧版，请先导出重要录音。卸载会清除历史记录和识别标签。
+
+要让后续版本沿用同一签名，仓库管理员可以将构建脚本生成的 `debug.jks` 用 Base64 编码后保存到 GitHub Actions 仓库密钥 `SHIYIN_DEBUG_KEYSTORE`。使用已安装版本对应的密钥即可保留覆盖安装能力。
+
+## 本地构建
 
 在 Linux x86-64 上准备带编译模块的 OpenJDK 21、基本命令行工具（bash、curl、zip、unzip、sha1sum、sha256sum）。从仓库根目录运行：
 
