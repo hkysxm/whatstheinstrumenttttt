@@ -1,0 +1,56 @@
+name: Android APK
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: android-apk-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: 构建并校验调试版 APK
+        env:
+          SHIYIN_CACHE: ${{ runner.temp }}/shiyin-android
+          KEYSTORE_BASE64: ${{ secrets.SHIYIN_DEBUG_KEYSTORE }}
+        run: |
+          if [[ -n "$KEYSTORE_BASE64" ]]; then
+            mkdir -p "$SHIYIN_CACHE"
+            printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$SHIYIN_CACHE/debug.jks"
+          fi
+          unset KEYSTORE_BASE64
+          bash tools/build-debug.sh
+          cp build/拾音手记.apk build/shiyin-debug.apk
+
+      - name: 发布到 GitHub Releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [[ "$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)" != "$GITHUB_SHA" ]]; then
+            echo "main 已更新，跳过旧提交的发布。"
+            exit 0
+          fi
+          tag="android-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          gh release create "$tag" build/shiyin-debug.apk \
+            --target "$GITHUB_SHA" --latest \
+            --title "拾音手记 · Android 调试版 ${GITHUB_SHA:0:7}" \
+            --notes "适用于 Android 8.0 及以上版本。调试签名可能变化，请在卸载旧版前导出需要保留的录音。"
+          echo "[下载 APK](https://github.com/$GITHUB_REPOSITORY/releases/download/$tag/shiyin-debug.apk)" >> "$GITHUB_STEP_SUMMARY"
