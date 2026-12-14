@@ -8,25 +8,36 @@ cache=$(cd "$cache" && pwd)
 work=$(mktemp -d "$cache/build.XXXXXX")
 trap 'rm -rf "$work"' EXIT
 fetch() {
-    local url=$1 dest=$2 algo=$3 sum=$4
+    local url=$1 dest=$2 algo=$3 sum=$4 mirror=${5:-}
     if ! echo "$sum  $cache/$dest" | "$algo" --check --status; then
-        curl --fail --location --silent --show-error "$url" -o "$work/download"
-        echo "$sum  $work/download" | "$algo" --check --status
+        if ! curl -fsSL --retry 2 "$url" -o "$work/download"; then
+            if [[ -z "$mirror" ]] || ! curl -fsSL --retry 2 "$mirror" -o "$work/download"; then
+                echo "::error::Failed to download $dest from $url"
+                exit 1
+            fi
+        fi
+        echo "$sum  $work/download" | "$algo" --check
         mv "$work/download" "$cache/$dest"
     fi
 }
-sdk=https://dl.google.com/android/repository
-fetch "$sdk/platform-35_r02.zip" platform.zip sha1sum 0bb560a90a7a2cbd0dd8348224d518b638fe7949
-fetch "$sdk/build-tools_r35_linux.zip" build.zip sha1sum 2cfaa0bbb2336e9ec18ed3ecea84fa2e2af607bc
-unzip -qo "$cache/platform.zip" '*/android.jar' -d "$work"
-unzip -qo "$cache/build.zip" -d "$work"
-bt="$work/android-15"
-platform="$work/android-35/android.jar"
-maven=https://repo.maven.apache.org/maven2/org/tensorflow
+if [[ -n "${ANDROID_HOME:-}" && -f "$ANDROID_HOME/platforms/android-35/android.jar" && -x "$ANDROID_HOME/build-tools/35.0.0/aapt2" ]]; then
+    bt="$ANDROID_HOME/build-tools/35.0.0"
+    platform="$ANDROID_HOME/platforms/android-35/android.jar"
+else
+    sdk=https://dl.google.com/android/repository
+    fetch "$sdk/platform-35_r02.zip" platform.zip sha1sum 0bb560a90a7a2cbd0dd8348224d518b638fe7949
+    fetch "$sdk/build-tools_r35_linux.zip" build.zip sha1sum 2cfaa0bbb2336e9ec18ed3ecea84fa2e2af607bc
+    unzip -qo "$cache/platform.zip" '*/android.jar' -d "$work"
+    unzip -qo "$cache/build.zip" -d "$work"
+    bt="$work/android-15"
+    platform="$work/android-35/android.jar"
+fi
 for a in tensorflow-lite tensorflow-lite-api; do
     sum=709db81fbfba461b1ed27e9c1e83817c2d7cc60469074eaa36c88fb8dbea4886
     if [[ $a == tensorflow-lite-api ]]; then sum=1d1ffffe9d15969882c856249a3018ccd2199319e195a63b7b58699fc8cb836f; fi
-    fetch "$maven/$a/2.14.0/$a-2.14.0.aar" "$a.aar" sha256sum "$sum"
+    path="org/tensorflow/$a/2.14.0/$a-2.14.0.aar"
+    fetch "https://repo.maven.apache.org/maven2/$path" "$a.aar" sha256sum "$sum" \
+        "https://maven-central.storage-download.googleapis.com/maven2/$path"
     unzip -p "$cache/$a.aar" classes.jar > "$work/$a.jar"
 done
 src="$repo/app/src/main"
