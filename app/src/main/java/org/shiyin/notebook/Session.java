@@ -21,7 +21,8 @@ final class Session {
     Files.deleteIfExists(dir.toPath());
   }
 
-  File capture(Context context, File root, boolean suppress, Listener listener) throws Exception {
+  File capture(Context context, File root, boolean suppress, boolean ensemble, Listener listener)
+      throws Exception {
     String id = UUID.randomUUID().toString();
     File tmp = new File(root, "." + id), saved = new File(root, id);
     if (!tmp.mkdir()) throw new IOException("无法创建录音目录");
@@ -52,33 +53,13 @@ final class Session {
       if (effect != null) effect.setEnabled(suppress);
       String mode = effect != null && effect.getEnabled() ? "系统降噪" : "原声";
       if (suppress && !"系统降噪".equals(mode)) listener.update("设备未开启降噪，使用原声");
-      long total = 0;
-      JSONArray tags = new JSONArray();
-      short[] pcm = new short[model.samples.length];
+      Analysis analysis = new Analysis(model, ensemble, listener);
       mic.startRecording();
       if (mic.getRecordingState() != AudioRecord.RECORDSTATE_RECORDING)
         throw new IOException("录音启动失败");
-      try (Wave out = new Wave(new File(tmp, "original.wav"))) {
-        int used = 0;
-        while (running) {
-          int n = mic.read(pcm, used, Math.min(1024, pcm.length - used));
-          if (n <= 0) throw new IOException("麦克风读取失败 " + n);
-          used += n;
-          if (used == pcm.length || !running) {
-            String label = model.identify(pcm, used);
-            tags.put(new JSONArray().put(total * 1000 / Wave.RATE).put(label));
-            out.write(pcm, used);
-            total += used;
-            used = 0;
-            listener.update(label);
-          }
-        }
-        if (used > 0) {
-          tags.put(new JSONArray().put(total * 1000 / Wave.RATE).put(model.identify(pcm, used)));
-          out.write(pcm, used);
-          total += used;
-        }
-      }
+      AudioRecord sourceMic = mic;
+      long total =
+          analysis.record(tmp, buffer -> running ? sourceMic.read(buffer, 0, buffer.length) : 0);
       mic.stop();
       if (effect != null) {
         effect.release();
@@ -95,7 +76,8 @@ final class Session {
               .put("name", "录音 " + android.text.format.DateFormat.format("MM-dd HH:mm:ss", now))
               .put("created", now)
               .put("duration", total * 1000 / Wave.RATE)
-              .put("labels", tags)
+              .put("labels", analysis.labels)
+              .put("ensemble", ensemble)
               .put("mode", mode);
       writeMeta(tmp, meta);
       Files.move(tmp.toPath(), saved.toPath(), StandardCopyOption.ATOMIC_MOVE);
