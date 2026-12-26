@@ -16,16 +16,20 @@ final class Detector implements AutoCloseable {
 
   Detector(AssetManager assets, boolean boost) throws IOException {
     this.boost = boost;
-    try (AssetFileDescriptor fd = assets.openFd("yamnet.tflite");
-        FileInputStream in = new FileInputStream(fd.getFileDescriptor())) {
-      model =
-          new Interpreter(
-              in.getChannel()
-                  .map(FileChannel.MapMode.READ_ONLY, fd.getStartOffset(), fd.getDeclaredLength()),
-              new Interpreter.Options().setNumThreads(2));
-    }
+    Timbre timbre = new Timbre(assets.open("timbre.bin"));
+    model = load(assets, "yamnet.tflite");
     samples = new float[model.getInputTensor(0).numElements()];
-    polyphony = new Polyphony(samples.length, this::predict);
+    polyphony = new Polyphony(samples.length, this::predict, timbre);
+  }
+
+  static Interpreter load(AssetManager assets, String name) throws IOException {
+    try (AssetFileDescriptor fd = assets.openFd(name);
+        FileInputStream in = new FileInputStream(fd.getFileDescriptor())) {
+      return new Interpreter(
+          in.getChannel()
+              .map(FileChannel.MapMode.READ_ONLY, fd.getStartOffset(), fd.getDeclaredLength()),
+          new Interpreter.Options().setNumThreads(2));
+    }
   }
 
   JSONArray identify(short[] pcm, int count) throws JSONException {

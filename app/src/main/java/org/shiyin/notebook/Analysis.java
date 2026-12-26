@@ -38,8 +38,12 @@ final class Analysis {
     }
   }
 
+  interface Guide {
+    float[] at(RandomAccessFile samples, long position) throws IOException;
+  }
+
   static JSONArray split(
-      File source, File dir, Detector model, Session task, Session.Listener progress)
+      File source, File dir, Detector model, Session task, Session.Listener progress, Guide guide)
       throws IOException, JSONException {
     Analysis analysis = new Analysis(model, VoiceTracker.FILES.length, null);
     try (RandomAccessFile in = new RandomAccessFile(source, "r");
@@ -51,6 +55,7 @@ final class Analysis {
       if (length <= 0 || length % 2 != 0) throw new IOException("音频数据不完整");
       in.seek(Wave.HEADER);
       ByteBuffer bytes = ByteBuffer.allocate(2 * Registers.HOP).order(ByteOrder.LITTLE_ENDIAN);
+      VoiceTracker tracker = new VoiceTracker();
       Input input =
           new Input() {
             int percent = -1;
@@ -58,6 +63,7 @@ final class Analysis {
             public int read(short[] buffer) throws IOException {
               if (!task.running) throw new InterruptedIOException();
               long offset = in.getFilePointer() - Wave.HEADER;
+              tracker.setNotes(guide.at(in, offset / 2));
               int done = (int) (100 * offset / length);
               if (done != percent) {
                 progress.update("分析中 " + done + "%");
@@ -69,8 +75,7 @@ final class Analysis {
               return count;
             }
           };
-      analysis.process(
-          input, new Registers(new VoiceTracker()), new Wave[] {null, one, two, three, rest});
+      analysis.process(input, new Registers(tracker), new Wave[] {null, one, two, three, rest});
       return analysis.labels;
     }
   }

@@ -42,6 +42,8 @@ for a in tensorflow-lite tensorflow-lite-api; do
 done
 src="$repo/app/src/main"
 echo "10c95ea3eb9a7bb4cb8bddf6feb023250381008177ac162ce169694d05c317de  $src/assets/yamnet.tflite" | sha256sum --check --status
+echo "3db297d54af8e01c6e5618245c956b1d71b6a2b978cb2dedb527173186552676  $src/assets/basic-pitch.tflite" | sha256sum --check --status
+echo "0c94a1a6598a072e1536c3cac6eac895db55acbe5763de480c3f986693a88a10  $src/assets/timbre.bin" | sha256sum --check --status
 cd "$work"
 mkdir classes
 java com.sun.tools.javac.Main -encoding UTF-8 -source 8 -target 8 -bootclasspath "$bt/core-lambda-stubs.jar:$platform" \
@@ -63,4 +65,8 @@ fi
 "$bt/apksigner" sign --ks "$cache/debug.jks" --ks-pass pass:android --out debug.apk aligned.apk
 "$bt/apksigner" verify --verbose debug.apk
 "$bt/aapt" dump badging debug.apk | sed -n '1,8p'
+if (( $(stat -c %s debug.apk) > 1000000000 )); then
+    echo "::error::APK 超过 1 GB"
+    exit 1
+fi
 cp debug.apk "$repo/build/拾音手记.apk"

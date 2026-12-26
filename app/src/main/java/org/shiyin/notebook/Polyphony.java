@@ -10,9 +10,15 @@ final class Polyphony {
   private final short[][] voices;
   private final short[] block = new short[Registers.HOP];
   private final Classifier classifier;
+  private final Timbre timbre;
   private final Registers split = new Registers(new VoiceTracker());
 
   Polyphony(int window, Classifier classifier) {
+    this(window, classifier, null);
+  }
+
+  Polyphony(int window, Classifier classifier, Timbre timbre) {
+    this.timbre = timbre;
     this.classifier = classifier;
     voices = new short[3][window];
   }
@@ -89,6 +95,8 @@ final class Polyphony {
         }
       }
     }
+    if (timbre != null && count == 15600 && System.nanoTime() < deadline)
+      timbre.refine(pcm, scores, supported);
     // Suppress weak alternatives to a much stronger, similar timbre. Independently
     // supported instruments (including two instruments in one family) stay visible.
     for (int[] family : FAMILIES) {

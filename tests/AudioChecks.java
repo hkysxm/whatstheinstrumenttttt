@@ -148,7 +148,22 @@ public final class AudioChecks {
         "label carried into silence");
   }
 
-  public static void main(String[] args) {
+  private static void checkTimbre() throws java.io.IOException {
+    Timbre model = new Timbre(new java.io.FileInputStream("app/src/main/assets/timbre.bin"));
+    short[] signal = new short[15600];
+    for (int i = 0; i < signal.length; i++) signal[i] = (short) ((i * 659) % 10937 - 4301);
+    // Reference probabilities from the Python feature extractor and serialized weights.
+    float[] values = model.predict(signal);
+    check(
+        Math.abs(values[4] - .27772) < .001 && Math.abs(values[14] - .13345) < .001,
+        "timbre feature or weight layout");
+    float[] scores = new float[521];
+    model.refine(signal, scores, new boolean[521]);
+    check(Instruments.select(scores).isEmpty(), "unsupported timbre label");
+  }
+
+  public static void main(String[] args) throws Exception {
+    checkTimbre();
     checkInstruments();
     checkPolyphony();
     checkGain();

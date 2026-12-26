@@ -111,8 +111,9 @@ final class Session {
   void separate(Context context, File source, boolean boost, Listener listener) throws Exception {
     File tmp = new File(source.getParentFile(), "." + UUID.randomUUID());
     if (!tmp.mkdir()) throw new IOException("无法创建分轨目录");
-    try (Detector model = new Detector(context.getAssets(), boost)) {
-      JSONArray labels = Analysis.split(source, tmp, model, this, listener);
+    try (Detector model = new Detector(context.getAssets(), boost);
+        BasicPitch pitch = new BasicPitch(context.getAssets())) {
+      JSONArray labels = Analysis.split(source, tmp, model, this, listener, pitch);
       writeMeta(tmp, new JSONObject().put("labels", labels).put("boost", boost));
       if (running)
         Files.move(tmp.toPath(), details(source).toPath(), StandardCopyOption.ATOMIC_MOVE);
