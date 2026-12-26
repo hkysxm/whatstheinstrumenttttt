@@ -4,6 +4,7 @@ import android.Manifest;
 import android.app.*;
 import android.content.*;
 import android.content.pm.PackageManager;
+import android.content.res.Configuration;
 import android.graphics.Typeface;
 import android.media.MediaPlayer;
 import android.media.audiofx.NoiseSuppressor;
@@ -17,18 +18,30 @@ import java.util.*;
 import org.json.*;
 
 public final class Studio extends Activity {
+  private static final String[] THEMES = {"跟随系统", "浅色模式", "深色模式"};
+  private static final int[] NIGHT_MODES = {
+    Configuration.UI_MODE_NIGHT_UNDEFINED,
+    Configuration.UI_MODE_NIGHT_NO,
+    Configuration.UI_MODE_NIGHT_YES
+  };
+  private SharedPreferences options;
+  private int themeIndex;
+  private int appliedNight;
+  private boolean changeThemeAfterCapture;
   private final Handler handler = new Handler(Looper.getMainLooper());
-  private final String[] files = {"original.wav", "harmonic.wav", "percussion.wav"};
+  private static final String[] BASE_FILES = {"original.wav", "harmonic.wav", "percussion.wav"};
+  private static final String[] BASE_NAMES = {"原声", "谐波声部", "打击声部"};
   private File root, current, exportFile;
   private JSONObject info;
   private Session session;
   private MediaPlayer player;
   private LinearLayout page, library, editor;
-  private TextView live, title, at;
+  private TextView live, title, at, details;
+  private JSONArray shownFrame;
   private SeekBar seek;
   private InstrumentBand band;
-  private Button record, play;
-  private CheckBox suppress;
+  private Button record, play, theme;
+  private CheckBox suppress, ensemble;
   private Spinner stem;
   private boolean dragging;
   private int position, track;
@@ -54,6 +67,7 @@ public final class Studio extends Activity {
   private TextView label(LinearLayout parent, String text, int size) {
     TextView v = new TextView(this);
     v.setText(text);
+    v.setTextAppearance(android.R.style.TextAppearance_Material_Body1);
     v.setTextSize(size);
     v.setPadding(0, dp(6), 0, dp(4));
     parent.addView(v);
@@ -73,6 +87,44 @@ public final class Studio extends Activity {
   }
 
   @Override
+  protected void attachBaseContext(Context base) {
+    super.attachBaseContext(base);
+    options = base.getSharedPreferences("studio", MODE_PRIVATE);
+    themeIndex = options.getInt("theme", 0);
+    if (themeIndex != 0) {
+      Configuration override = new Configuration();
+      override.uiMode = NIGHT_MODES[themeIndex];
+      applyOverrideConfiguration(override);
+    }
+  }
+
+  private void chooseTheme() {
+    new AlertDialog.Builder(this)
+        .setTitle("外观")
+        .setSingleChoiceItems(
+            THEMES,
+            themeIndex,
+            (dialog, index) -> {
+              dialog.dismiss();
+              if (index != themeIndex) {
+                options.edit().putInt("theme", index).apply();
+                recreate();
+              }
+            })
+        .show();
+  }
+
+  @Override
+  public void onConfigurationChanged(Configuration config) {
+    super.onConfigurationChanged(config);
+    if (themeIndex != 0) return;
+    boolean changed = appliedNight != (config.uiMode & Configuration.UI_MODE_NIGHT_MASK);
+    // Recreating an Activity while capturing would interrupt the microphone.
+    if (session != null) changeThemeAfterCapture = changed;
+    else if (changed) recreate();
+  }
+
+  @Override
   public void onCreate(Bundle state) {
     super.onCreate(state);
     root = new File(getFilesDir(), "recordings");
@@ -82,16 +134,27 @@ public final class Studio extends Activity {
     page.setPadding(dp(20), dp(16), dp(20), dp(36));
     scroll.addView(page);
     setContentView(scroll);
-    label(page, "拾音手记", 32).setTypeface(null, Typeface.BOLD);
+    appliedNight = getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK;
+    LinearLayout header = new LinearLayout(this);
+    header.setGravity(Gravity.CENTER_VERTICAL);
+    page.addView(header);
+    TextView heading = label(header, "拾音手记", 28);
+    heading.setTypeface(null, Typeface.BOLD);
+    heading.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1));
+    theme = button(header, THEMES[themeIndex], this::chooseTheme);
+    theme.setContentDescription("外观，" + THEMES[themeIndex]);
     suppress = new CheckBox(this);
     suppress.setEnabled(NoiseSuppressor.isAvailable());
     suppress.setText(suppress.isEnabled() ? "环境降噪（默认原声）" : "原声 · 设备未提供可控降噪");
     page.addView(suppress);
+    ensemble = new CheckBox(this);
+    ensemble.setText("交响乐模式 · 分析低、中、高声部");
+    ensemble.setChecked(options.getBoolean("ensemble", false));
+    ensemble.setOnCheckedChangeListener(
+        (view, enabled) -> options.edit().putBoolean("ensemble", enabled).apply());
+    page.addView(ensemble);
     record = button(page, "开始识别并录音", this::toggleRecord);
     live = label(page, "麦克风待机", 17);
-    label(page, "录音文件", 23);
-    library = column();
-    page.addView(library);
     editor = column();
     page.addView(editor);
     title = label(editor, "", 22);
@@ -120,12 +183,8 @@ public final class Studio extends Activity {
             if (player != null) player.seekTo(position, MediaPlayer.SEEK_CLOSEST);
           }
         });
+    details = label(editor, "", 16);
     stem = new Spinner(this);
-    stem.setAdapter(
-        new ArrayAdapter<>(
-            this,
-            android.R.layout.simple_spinner_dropdown_item,
-            new String[] {"原声", "谐波声部", "打击声部"}));
     editor.addView(stem);
     stem.setOnItemSelectedListener(
         new AdapterView.OnItemSelectedListener() {
@@ -144,9 +203,20 @@ public final class Studio extends Activity {
     button(editor, "重命名", this::rename);
     button(editor, "导出当前声部 WAV", this::export);
     button(editor, "删除录音", this::remove);
+    label(page, "录音文件", 23);
+    library = column();
+    page.addView(library);
+    if (state != null && suppress.isEnabled()) suppress.setChecked(state.getBoolean("noise"));
     if (state != null && state.getString("export") != null)
       exportFile = new File(state.getString("export"));
-    refresh(null);
+    String selection = state == null ? null : state.getString("selected");
+    refresh(selection == null ? null : new File(root, selection));
+    if (current != null && current.getName().equals(selection)) {
+      track = Math.min(state.getInt("track"), stem.getCount() - 1);
+      stem.setSelection(track);
+      showPosition(Math.min(state.getInt("position"), seek.getMax()));
+      if (state.getBoolean("playing")) startPlayback();
+    }
   }
 
   private void toggleRecord() {
@@ -174,6 +244,9 @@ public final class Studio extends Activity {
     session = new Session();
     Session task = session;
     boolean noise = suppress.isChecked();
+    boolean orchestral = ensemble.isChecked();
+    theme.setEnabled(false);
+    ensemble.setEnabled(false);
     suppress.setEnabled(false);
     record.setText("停止并保存");
     editor.setVisibility(View.GONE);
@@ -189,6 +262,7 @@ public final class Studio extends Activity {
                         this,
                         root,
                         noise,
+                        orchestral,
                         s ->
                             runOnUiThread(
                                 () -> {
@@ -206,9 +280,12 @@ public final class Studio extends Activity {
                     live.setText(failure == null ? "录音已保存" : "录音失败 · " + failure);
                     record.setEnabled(true);
                     record.setText("开始识别并录音");
+                    theme.setEnabled(true);
+                    ensemble.setEnabled(true);
                     suppress.setEnabled(NoiseSuppressor.isAvailable());
                     library.setVisibility(View.VISIBLE);
                     refresh(result);
+                    if (changeThemeAfterCapture) recreate();
                   });
             },
             "instrument-capture")
@@ -253,14 +330,19 @@ public final class Studio extends Activity {
     current = dir;
     position = 0;
     track = 0;
-    stem.setSelection(0);
+    shownFrame = null;
     editor.setVisibility(dir == null ? View.GONE : View.VISIBLE);
     if (dir == null) return;
     try {
       info = Session.meta(dir);
       title.setText(info.getString("name") + " · " + info.optString("mode"));
       seek.setMax(info.getInt("duration"));
-      band.setLabels(info.optJSONArray("labels"), seek.getMax());
+      boolean orchestral = info.optBoolean("ensemble");
+      List<String> choices = new ArrayList<>(Arrays.asList(BASE_NAMES));
+      if (orchestral) Collections.addAll(choices, Registers.NAMES);
+      stem.setAdapter(
+          new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, choices));
+      band.setLabels(info.optJSONArray("labels"), seek.getMax(), orchestral);
       showPosition(0);
     } catch (Exception e) {
       message(e.toString());
@@ -274,7 +356,7 @@ public final class Studio extends Activity {
 
   private void updateLabel() {
     JSONArray labels = info.optJSONArray("labels");
-    String name = "未可靠识别";
+    JSONArray frame = null;
     if (labels != null) {
       int lo = 0, hi = labels.length();
       while (lo < hi) {
@@ -282,9 +364,14 @@ public final class Studio extends Activity {
         if (labels.optJSONArray(mid).optInt(0) <= position) lo = mid + 1;
         else hi = mid;
       }
-      if (lo > 0) name = labels.optJSONArray(lo - 1).optString(1);
+      if (lo > 0) frame = labels.optJSONArray(lo - 1);
     }
-    at.setText(clock(position) + " / " + clock(seek.getMax()) + "    " + name);
+    band.setPosition(position);
+    if (frame != shownFrame || frame == null) {
+      shownFrame = frame;
+      details.setText(Recognition.display(frame));
+    }
+    at.setText(clock(position) + " / " + clock(seek.getMax()));
   }
 
   private void showPosition(int ms) {
@@ -309,11 +396,17 @@ public final class Studio extends Activity {
     } else startPlayback();
   }
 
+  private File trackFile() {
+    return new File(
+        current,
+        track < BASE_FILES.length ? BASE_FILES[track] : Registers.FILES[track - BASE_FILES.length]);
+  }
+
   private void startPlayback() {
     try {
       if (player == null) {
         player = new MediaPlayer();
-        player.setDataSource(new File(current, files[track]).getPath());
+        player.setDataSource(trackFile().getPath());
         player.prepare();
         player.setOnCompletionListener(
             p -> {
@@ -385,7 +478,7 @@ public final class Studio extends Activity {
   }
 
   private void export() {
-    exportFile = new File(current, files[track]);
+    exportFile = trackFile();
     Intent pick =
         new Intent(Intent.ACTION_CREATE_DOCUMENT)
             .addCategory(Intent.CATEGORY_OPENABLE)
@@ -422,6 +515,13 @@ public final class Studio extends Activity {
   @Override
   protected void onSaveInstanceState(Bundle b) {
     super.onSaveInstanceState(b);
+    b.putBoolean("noise", suppress.isChecked());
+    if (current != null) {
+      b.putString("selected", current.getName());
+      b.putInt("position", position);
+      b.putInt("track", track);
+      b.putBoolean("playing", player != null && player.isPlaying());
+    }
     if (exportFile != null) b.putString("export", exportFile.getPath());
   }
 
