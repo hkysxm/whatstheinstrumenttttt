@@ -38,8 +38,12 @@ final class Analysis {
     }
   }
 
+  interface Guide {
+    float[] at(RandomAccessFile samples, long position) throws IOException;
+  }
+
   static JSONArray split(
-      File source, File dir, Detector model, Session task, Session.Listener progress)
+      File source, File dir, Detector model, Session task, Session.Listener progress, Guide guide)
       throws IOException, JSONException {
     Analysis analysis = new Analysis(model, VoiceTracker.FILES.length, null);
     try (RandomAccessFile in = new RandomAccessFile(source, "r");
@@ -51,6 +55,7 @@ final class Analysis {
       if (length <= 0 || length % 2 != 0) throw new IOException("音频数据不完整");
       in.seek(Wave.HEADER);
       ByteBuffer bytes = ByteBuffer.allocate(2 * Registers.HOP).order(ByteOrder.LITTLE_ENDIAN);
+      VoiceTracker tracker = new VoiceTracker();
       Input input =
           new Input() {
             int percent = -1;
@@ -58,6 +63,7 @@ final class Analysis {
             public int read(short[] buffer) throws IOException {
               if (!task.running) throw new InterruptedIOException();
               long offset = in.getFilePointer() - Wave.HEADER;
+              tracker.setNotes(guide.at(in, offset / 2));
               int done = (int) (100 * offset / length);
               if (done != percent) {
                 progress.update("分析中 " + done + "%");
@@ -69,8 +75,7 @@ final class Analysis {
               return count;
             }
           };
-      analysis.process(
-          input, new Registers(new VoiceTracker()), new Wave[] {null, one, two, three, rest});
+      analysis.process(input, new Registers(tracker), new Wave[] {null, one, two, three, rest});
       return analysis.labels;
     }
   }
@@ -110,24 +115,20 @@ final class Analysis {
     }
   }
 
-  private double energy(short[] pcm) {
-    double sum = 0;
-    for (int i = 0; i < used; i++) sum += pcm[i] * pcm[i];
-    return sum;
+  static JSONArray frame(long start, JSONArray mix) throws JSONException {
+    return new JSONArray()
+        .put(start * 1000 / Wave.RATE)
+        .put(Recognition.describe(mix, false))
+        .put(mix);
   }
 
   private void analyze(Wave[] files) throws IOException, JSONException {
-    JSONArray mix = model.identify(channels[0], used);
-    JSONArray frame =
-        new JSONArray()
-            .put(samples * 1000 / Wave.RATE)
-            .put(Recognition.describe(mix, false))
-            .put(mix);
-    // Suppress near-silent leakage below -24 dB relative to the original window.
-    double floor = energy(channels[0]) * .004;
-    for (int i = 1; i < channels.length; i++) {
-      frame.put(energy(channels[i]) > floor ? model.identify(channels[i], used) : new JSONArray());
-    }
+    // Reserve time for microphone reads, even on slower devices. Offline scans have no limit.
+    long deadline = listener == null ? Long.MAX_VALUE : System.nanoTime() + 450_000_000L;
+    JSONArray frame = frame(samples, model.identify(channels[0], used, deadline, 0));
+    double power = Polyphony.energy(channels[0], used);
+    for (int i = 1; i < channels.length; i++)
+      frame.put(model.identify(channels[i], used, deadline, power));
     for (int i = 0; i < channels.length; i++) {
       if (files[i] != null) files[i].write(channels[i], used);
     }

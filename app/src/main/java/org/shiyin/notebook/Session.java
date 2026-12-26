@@ -80,6 +80,8 @@ final class Session {
       if (total == 0) throw new IOException("未采集到音频");
       listener.update("正在保存声部…");
       new Stems().split(tmp);
+      new TrackAnalysis(model, () -> false, listener)
+          .scan(new File(tmp, TrackAnalysis.BASE_FILES[0]), ensemble, false, analysis.labels);
       long now = System.currentTimeMillis();
       JSONObject meta =
           new JSONObject()
@@ -88,6 +90,7 @@ final class Session {
               .put("duration", total * 1000 / Wave.RATE)
               .put("labels", analysis.labels)
               .put("ensemble", ensemble)
+              .put("stemLabels", true)
               .put("boost", boost)
               .put("mode", mode);
       writeMeta(tmp, meta);
@@ -108,13 +111,29 @@ final class Session {
   void separate(Context context, File source, boolean boost, Listener listener) throws Exception {
     File tmp = new File(source.getParentFile(), "." + UUID.randomUUID());
     if (!tmp.mkdir()) throw new IOException("无法创建分轨目录");
-    try (Detector model = new Detector(context.getAssets(), boost)) {
-      JSONArray labels = Analysis.split(source, tmp, model, this, listener);
+    try (Detector model = new Detector(context.getAssets(), boost);
+        BasicPitch pitch = new BasicPitch(context.getAssets())) {
+      JSONArray labels = Analysis.split(source, tmp, model, this, listener, pitch);
       writeMeta(tmp, new JSONObject().put("labels", labels).put("boost", boost));
       if (running)
         Files.move(tmp.toPath(), details(source).toPath(), StandardCopyOption.ATOMIC_MOVE);
     } finally {
       if (tmp.exists()) erase(tmp);
+    }
+  }
+
+  void reanalyze(Context context, File source, boolean voices, boolean boost, Listener listener)
+      throws Exception {
+    File dir = voices ? details(source) : source.getParentFile();
+    JSONObject info = meta(dir);
+    try (Detector model = new Detector(context.getAssets(), boost)) {
+      JSONArray frames =
+          new TrackAnalysis(model, () -> !running, listener)
+              .scan(source, info.optBoolean("ensemble"), voices, null);
+      if (!running) return;
+      info.put("labels", frames).put("boost", boost);
+      if (!voices) info.put("stemLabels", true);
+      writeMeta(dir, info);
     }
   }
 

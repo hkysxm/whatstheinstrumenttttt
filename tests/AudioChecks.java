@@ -64,11 +64,113 @@ public final class AudioChecks {
     }
   }
 
-  public static void main(String[] args) {
+  private static void checkInstruments() {
+    float[] scores = new float[521];
+    scores[148] = .004f;
+    check(Instruments.select(scores).isEmpty(), "noise label");
+    scores[191] = .082f;
+    scores[193] = .059f;
+    check(
+        Instruments.select(scores).equals(Arrays.asList(191, 193)), "weak simultaneous candidates");
+    scores[190] = .61f;
+    scores[191] = .12f;
+    scores[193] = .46f;
+    scores[156] = .7f;
+    scores[160] = .22f;
+    scores[166] = .24f;
+    scores[179] = .62f;
+    scores[186] = .32f;
+    scores[188] = .21f;
+    check(
+        Instruments.select(scores).equals(Arrays.asList(193, 186, 166, 160, 188, 191)),
+        "lost independent instruments or duplicated parent");
+    Arrays.fill(scores, 0);
+    scores[190] = .23f;
+    scores[191] = .08f;
+    check(
+        Instruments.select(scores).equals(Arrays.asList(191)) && scores[191] == .08f,
+        "section evidence changed raw score");
+  }
+
+  private static void checkPolyphony() {
+    int[] passes = {0};
+    short[] pcm = new short[15600];
+    for (int i = 0; i < pcm.length; i++) {
+      double t = i * 2 * Math.PI / Wave.RATE;
+      pcm[i] = (short) (4000 * Math.sin(248 * t) + 2700 * Math.sin(329 * t));
+    }
+    Polyphony analyzer =
+        new Polyphony(
+            pcm.length,
+            (audio, length) -> {
+              float[] scores = new float[521];
+              scores[132] = .96f;
+              if (passes[0] == 0) {
+                scores[190] = .7f;
+                scores[193] = .055f;
+              } else if (passes[0] == 1) scores[191] = .78f;
+              else scores[193] = .13f;
+              passes[0]++;
+              return scores;
+            });
+    short[] original = pcm.clone();
+    for (int attempt = 0; attempt < 2; attempt++) {
+      passes[0] = 0;
+      float[] result = analyzer.score(pcm, pcm.length, Long.MAX_VALUE, 0, true);
+      check(passes[0] >= 3, "secondary observations missing");
+      check(
+          Instruments.select(result).equals(Arrays.asList(191, 193)),
+          "two independently supported woodwinds");
+      check(Arrays.equals(original, pcm), "input modified");
+    }
+    passes[0] = 0;
+    analyzer.score(pcm, pcm.length, Long.MIN_VALUE, 0, true);
+    check(passes[0] == 1, "bounded live recognition lost its primary pass");
+    double loudMix = Polyphony.energy(pcm, pcm.length) * 2500;
+    passes[0] = 0;
+    check(
+        Instruments.select(analyzer.score(pcm, pcm.length, Long.MAX_VALUE, loudMix, false))
+            .isEmpty(),
+        "leakage floor");
+    check(
+        Instruments.select(analyzer.score(pcm, pcm.length, Long.MAX_VALUE, loudMix, true)).size()
+            == 2,
+        "faint pair lost");
+    check(
+        Instruments.select(analyzer.score(pcm, pcm.length, Long.MAX_VALUE, loudMix * 8, true))
+            .isEmpty(),
+        "excess leakage");
+    passes[0] = 1;
+    Arrays.fill(pcm, (short) 0);
+    check(
+        Instruments.select(analyzer.score(pcm, pcm.length, Long.MAX_VALUE, 0, true)).isEmpty()
+            && passes[0] == 1,
+        "label carried into silence");
+  }
+
+  private static void checkTimbre() throws java.io.IOException {
+    Timbre model = new Timbre(new java.io.FileInputStream("app/src/main/assets/timbre.bin"));
+    short[] signal = new short[15600];
+    for (int i = 0; i < signal.length; i++) signal[i] = (short) ((i * 659) % 10937 - 4301);
+    // Reference probabilities from the Python feature extractor and serialized weights.
+    float[] values = model.predict(signal);
+    check(
+        Math.abs(values[4] - .27772) < .001 && Math.abs(values[14] - .13345) < .001,
+        "timbre feature or weight layout");
+    float[] scores = new float[521];
+    model.refine(signal, scores, new boolean[521]);
+    check(Instruments.select(scores).isEmpty(), "unsupported timbre label");
+  }
+
+  public static void main(String[] args) throws Exception {
+    checkTimbre();
+    checkInstruments();
+    checkPolyphony();
     checkGain();
     separate(83, 129, 187);
     separate(248, 329, 438);
     separate(602, 786, 938);
-    System.out.println("PASS gain, reconstruction and three simultaneous tones per register");
+    System.out.println(
+        "PASS multi-label scoring, isolation, gain, reconstruction and three tones per register");
   }
 }

@@ -1,5 +1,8 @@
 package org.shiyin.notebook;
 
+import static org.shiyin.notebook.TrackAnalysis.BASE_FILES;
+import static org.shiyin.notebook.TrackAnalysis.BASE_NAMES;
+
 import android.Manifest;
 import android.app.*;
 import android.content.*;
@@ -29,12 +32,12 @@ public final class Studio extends Activity {
   private int appliedNight;
   private boolean changeThemeAfterCapture;
   private final Handler handler = new Handler(Looper.getMainLooper());
-  private static final String[] BASE_FILES = {"original.wav", "harmonic.wav", "percussion.wav"};
-  private static final String[] BASE_NAMES = {"原声", "谐波声部", "打击声部"};
   private File root, current, exportFile;
   private JSONObject info;
   private Session session, separating;
   private JSONArray timeline;
+  private String[] timelineNames;
+  private int selectedRow;
   private int voice;
   private boolean separated;
   private MediaPlayer player;
@@ -250,6 +253,7 @@ public final class Studio extends Activity {
       for (int i = 0; i < row.getChildCount(); i++)
         row.getChildAt(i).setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1));
     }
+    button(controls, "重新识别", () -> analyze(true));
     libraryTitle = label(page, "录音文件", 23);
     library = column();
     page.addView(library);
@@ -427,12 +431,11 @@ public final class Studio extends Activity {
     band.setPosition(position);
     if (frame != shownFrame || frame == null) {
       shownFrame = frame;
-      int selected =
-          track >= BASE_FILES.length ? track - BASE_FILES.length + 1 : track == 0 ? 0 : -1;
       String text =
           separated
               ? Recognition.display(frame, stemName(), VoiceTracker.NAMES, voice)
-              : Recognition.display(frame, "原声", Registers.NAMES, selected);
+              : Recognition.display(frame, "原声", timelineNames, selectedRow);
+      if (!separated && selectedRow < 0) text = stemName() + " · 请重新识别";
       InstrumentIcons.show(details, text);
     }
     at.setText(clock(position) + " / " + clock(seek.getMax()));
@@ -497,7 +500,10 @@ public final class Studio extends Activity {
     separated = false;
     voice = 0;
     timeline = info.optJSONArray("labels");
-    int rows = info.optBoolean("ensemble") ? 1 + Registers.NAMES.length : 1;
+    timelineNames = TrackAnalysis.names(info.optBoolean("ensemble"), info.optBoolean("stemLabels"));
+    selectedRow = track == 0 ? 0 : Arrays.asList(timelineNames).indexOf(stemName()) + 1;
+    if (track != 0 && selectedRow == 0) selectedRow = -1;
+    int rows = 1 + timelineNames.length;
     if (dir.isDirectory()) {
       try {
         JSONArray frames = Session.meta(dir).getJSONArray("labels");
@@ -520,7 +526,7 @@ public final class Studio extends Activity {
     }
     voices.setVisibility(separated ? View.VISIBLE : View.GONE);
     split.setText(dir.isDirectory() ? "移除当前分轨" : "细分声部并识别乐器");
-    band.setLabels(timeline, seek.getMax(), rows);
+    band.setLabels(separated || selectedRow >= 0 ? timeline : null, seek.getMax(), rows);
     shownFrame = null;
     updateLabel();
   }
@@ -552,37 +558,50 @@ public final class Studio extends Activity {
           .show();
       return;
     }
+    analyze(false);
+  }
+
+  private void analyze(boolean rescan) {
     pauseForChange();
     boolean enhance = boost.isChecked();
+    boolean detail = separated;
+    File source = rescan && !detail ? new File(current, BASE_FILES[0]) : sourceFile();
     Session task = new Session();
     separating = task;
     setAnalyzing(true);
     split.setText("分析中 · 取消");
+    Session.Listener progress =
+        text ->
+            runOnUiThread(
+                () -> {
+                  if (!isDestroyed() && task.running && separating == task)
+                    split.setText(text + " · 取消");
+                });
     new Thread(
             () -> {
-              String error = null;
+              String failure = null;
               try {
-                task.separate(
-                    getApplicationContext(),
-                    source,
-                    enhance,
-                    text ->
-                        runOnUiThread(
-                            () -> {
-                              if (!isDestroyed() && task.running && separating == task)
-                                split.setText(text + " · 取消");
-                            }));
+                if (rescan)
+                  task.reanalyze(getApplicationContext(), source, detail, enhance, progress);
+                else task.separate(getApplicationContext(), source, enhance, progress);
               } catch (Exception e) {
-                if (task.running) error = e.toString();
+                if (task.running) failure = e.toString();
               }
-              String failure = error;
+              String error = failure;
               runOnUiThread(
                   () -> {
                     separating = null;
                     if (isDestroyed()) return;
                     setAnalyzing(false);
-                    if (failure != null) message("分析失败 · " + failure);
-                    loadVoices(0);
+                    if (error != null) message("分析失败 · " + error);
+                    if (rescan && !detail) {
+                      try {
+                        info = Session.meta(current);
+                      } catch (Exception e) {
+                        message(e.toString());
+                      }
+                    }
+                    loadVoices(voice);
                     if (changeThemeAfterCapture) recreate();
                   });
             },
@@ -591,7 +610,7 @@ public final class Studio extends Activity {
   }
 
   private void setAnalyzing(boolean busy) {
-    for (View v : new View[] {theme, record, boost, stem}) v.setEnabled(!busy);
+    for (View v : new View[] {theme, record, boost, stem, voices}) v.setEnabled(!busy);
     controls.setVisibility(busy ? View.GONE : View.VISIBLE);
     library.setVisibility(busy ? View.GONE : View.VISIBLE);
     libraryTitle.setVisibility(library.getVisibility());

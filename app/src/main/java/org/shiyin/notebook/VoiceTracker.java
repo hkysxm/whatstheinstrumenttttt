@@ -14,6 +14,24 @@ final class VoiceTracker {
   private final double[] lastPitch = new double[3], lastColor = new double[3];
   private final int[] gap = new int[3];
 
+  private float[] notes;
+
+  void setNotes(float[] probabilities) {
+    notes = probabilities;
+  }
+
+  private float confidence(double bin) {
+    if (notes == null) return 0;
+    double hz = bin * Wave.RATE / (2 * Registers.HOP);
+    int index = (int) Math.round(48 + 12 * Math.log(hz / 440) / Math.log(2));
+    return index >= 0 && index < notes.length ? notes[index] : 0;
+  }
+
+  void reset() {
+    Arrays.fill(lastPitch, 0);
+    Arrays.fill(gap, 0);
+  }
+
   void separate(double[] magnitude, double peak, Registers out) {
     Arrays.fill(strength, 0);
     double power = 0;
@@ -21,18 +39,24 @@ final class VoiceTracker {
     // Choose the strongest remaining peak, excluding likely harmonics of an earlier pick.
     double floor = Math.max(.045 * peak, 2.8 * Math.sqrt(power / magnitude.length));
     for (int i = 0; i < 3; i++) {
+      double bestPriority = 0;
       for (int k = 5; k < 320; k++) {
         double a = magnitude[k - 1], b = magnitude[k], c = magnitude[k + 1];
-        if (b <= floor || b <= a || b < c) continue;
+        if (b <= floor * (notes == null ? 1 : .5) || b <= a || b < c) continue;
         double p = k + .5 * (c - a) / (2 * b - a - c);
-        if (duplicate(i, p)) continue;
+        double evidence = confidence(p);
+        if (b <= floor && evidence < .50) continue;
+        if (duplicate(i, p, evidence)) continue;
         double harmonics = 0;
         for (int n = 2; n <= 6 && n * p < magnitude.length - 2; n++) {
           int j = (int) Math.round(n * p);
           harmonics += Math.max(magnitude[j], Math.max(magnitude[j - 1], magnitude[j + 1])) / n;
         }
         double score = b + Math.min(b, harmonics);
-        if (score > strength[i]) {
+        // Favor confirmed pitches without changing the spectral mask's amplitude.
+        double priority = score * (1 + 3 * evidence);
+        if (priority > bestPriority) {
+          bestPriority = priority;
           pitch[i] = p;
           strength[i] = score;
           color[i] = harmonics / (b + harmonics);
@@ -71,9 +95,10 @@ final class VoiceTracker {
     }
   }
 
-  private boolean duplicate(int count, double p) {
+  private boolean duplicate(int count, double p, double evidence) {
     for (int i = 0; i < count; i++) {
       double multiple = Math.round(p / pitch[i]);
+      if (multiple >= 2 && evidence >= .60 && confidence(pitch[i]) >= .50) continue;
       if (multiple >= 1 && Math.abs(p - multiple * pitch[i]) < 1.65 + .009 * p) return true;
     }
     return false;
