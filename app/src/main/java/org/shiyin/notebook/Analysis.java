@@ -1,6 +1,7 @@
 package org.shiyin.notebook;
 
 import java.io.*;
+import java.nio.*;
 import org.json.*;
 
 // Feed identical sample intervals to the model, WAV writers and playback timeline.
@@ -17,9 +18,13 @@ final class Analysis {
   private int used;
 
   Analysis(Detector model, boolean ensemble, Session.Listener listener) {
+    this(model, ensemble ? Registers.FILES.length : 0, listener);
+  }
+
+  private Analysis(Detector model, int parts, Session.Listener listener) {
     this.model = model;
     this.listener = listener;
-    channels = new short[ensemble ? 1 + Registers.FILES.length : 1][model.samples.length];
+    channels = new short[1 + parts][model.samples.length];
   }
 
   long record(File dir, Input input) throws IOException, JSONException {
@@ -29,25 +34,66 @@ final class Analysis {
         Wave low = ensemble ? new Wave(new File(dir, Registers.FILES[0])) : null;
         Wave middle = ensemble ? new Wave(new File(dir, Registers.FILES[1])) : null;
         Wave high = ensemble ? new Wave(new File(dir, Registers.FILES[2])) : null) {
-      Wave[] files = {original, low, middle, high};
-      short[] next = new short[Registers.HOP], previous = new short[Registers.HOP];
-      int previousCount = 0;
-      while (true) {
-        int count = input.read(next);
-        if (count < 0) throw new IOException("麦克风读取失败 " + count);
-        if (registers != null) {
-          registers.process(next, count);
-          append(files, previous, registers.parts, previousCount);
-          short[] swap = previous;
-          previous = next;
-          next = swap;
-          previousCount = count;
-        } else append(files, next, null, count);
-        if (count == 0) break;
-      }
-      if (used > 0) analyze(files);
-      return samples;
+      return process(input, registers, new Wave[] {original, low, middle, high});
     }
+  }
+
+  static JSONArray split(
+      File source, File dir, Detector model, Session task, Session.Listener progress)
+      throws IOException, JSONException {
+    Analysis analysis = new Analysis(model, VoiceTracker.FILES.length, null);
+    try (RandomAccessFile in = new RandomAccessFile(source, "r");
+        Wave one = new Wave(new File(dir, VoiceTracker.FILES[0]));
+        Wave two = new Wave(new File(dir, VoiceTracker.FILES[1]));
+        Wave three = new Wave(new File(dir, VoiceTracker.FILES[2]));
+        Wave rest = new Wave(new File(dir, VoiceTracker.FILES[3]))) {
+      long length = in.length() - Wave.HEADER;
+      if (length <= 0 || length % 2 != 0) throw new IOException("音频数据不完整");
+      in.seek(Wave.HEADER);
+      ByteBuffer bytes = ByteBuffer.allocate(2 * Registers.HOP).order(ByteOrder.LITTLE_ENDIAN);
+      Input input =
+          new Input() {
+            int percent = -1;
+
+            public int read(short[] buffer) throws IOException {
+              if (!task.running) throw new InterruptedIOException();
+              long offset = in.getFilePointer() - Wave.HEADER;
+              int done = (int) (100 * offset / length);
+              if (done != percent) {
+                progress.update("分析中 " + done + "%");
+                percent = done;
+              }
+              int count = (int) Math.min(buffer.length, (length - offset) / 2);
+              in.readFully(bytes.array(), 0, count * 2);
+              bytes.asShortBuffer().get(buffer, 0, count);
+              return count;
+            }
+          };
+      analysis.process(
+          input, new Registers(new VoiceTracker()), new Wave[] {null, one, two, three, rest});
+      return analysis.labels;
+    }
+  }
+
+  private long process(Input input, Registers registers, Wave[] files)
+      throws IOException, JSONException {
+    short[] next = new short[Registers.HOP], previous = new short[Registers.HOP];
+    int previousCount = 0;
+    while (true) {
+      int count = input.read(next);
+      if (count < 0) throw new IOException("麦克风读取失败 " + count);
+      if (registers != null) {
+        registers.process(next, count);
+        append(files, previous, registers.parts, previousCount);
+        short[] swap = previous;
+        previous = next;
+        next = swap;
+        previousCount = count;
+      } else append(files, next, null, count);
+      if (count == 0) break;
+    }
+    if (used > 0) analyze(files);
+    return samples;
   }
 
   private void append(Wave[] files, short[] mix, short[][] parts, int count)
@@ -82,10 +128,12 @@ final class Analysis {
     for (int i = 1; i < channels.length; i++) {
       frame.put(energy(channels[i]) > floor ? model.identify(channels[i], used) : new JSONArray());
     }
-    for (int i = 0; i < channels.length; i++) files[i].write(channels[i], used);
+    for (int i = 0; i < channels.length; i++) {
+      if (files[i] != null) files[i].write(channels[i], used);
+    }
     labels.put(frame);
     samples += used;
     used = 0;
-    listener.update(Recognition.display(frame));
+    if (listener != null) listener.update(Recognition.display(frame));
   }
 }

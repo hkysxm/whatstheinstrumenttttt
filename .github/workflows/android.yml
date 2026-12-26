@@ -27,6 +27,9 @@ jobs:
           distribution: temurin
           java-version: '21'
 
+      - name: 测试弱音增益与声部分离
+        run: bash tools/test-audio.sh
+
       - name: 构建并校验调试版 APK
         env:
           SHIYIN_CACHE: ${{ runner.temp }}/shiyin-android

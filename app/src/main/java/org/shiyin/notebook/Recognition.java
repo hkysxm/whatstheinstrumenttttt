@@ -35,8 +35,10 @@ final class Recognition {
       if (scores[id] > scores[best]) best = id;
       if (scores[id] >= THRESHOLD) found.add(id);
     }
-    if (found.isEmpty()) found.add(best);
-    else {
+    if (found.isEmpty()) {
+      if (scores[best] > 0) found.add(best);
+    } else {
+      preferSpecific(found, 179, 180, 194);
       preferSpecific(found, 135, 136, 139);
       preferSpecific(found, 156, 157, 177);
       preferSpecific(found, 159, 160, 165);
@@ -61,38 +63,55 @@ final class Recognition {
     return String.format(Locale.ROOT, "%.1f%%", value * 100);
   }
 
+  private static String icon(int id) {
+    if (id < 148) return "🎸";
+    if (id < 156) return "🎹";
+    if (id == 174) return "🔔";
+    if (id <= 177) return "🥁";
+    if (id == 179) return "🎼";
+    if (id <= 183) return "🎺";
+    if (id <= 189) return "🎻";
+    if (id == 192) return "🎷";
+    return id == 194 ? "🪉" : "🪈";
+  }
+
   static String describe(JSONArray pairs, boolean confidence) {
     if (pairs == null || pairs.length() == 0) return "—";
     List<String> labels = new ArrayList<>();
     for (int i = 0; i < pairs.length(); i++) {
       JSONArray pair = pairs.optJSONArray(i);
       if (pair == null) continue;
-      String name = NAMES.get(pair.optInt(0));
+      int id = pair.optInt(0);
+      String name = NAMES.get(id);
       double score = pair.optDouble(1, 0);
-      if (name == null) continue;
-      if (score < THRESHOLD) {
-        if (!confidence) return UNKNOWN;
-        return UNKNOWN + " · " + (score > 0 ? "候选 " + name + " " : "") + "置信度 " + percent(score);
-      }
-      labels.add(confidence ? name + " " + percent(score) : name);
+      if (name == null || score <= 0) continue;
+      if (score < THRESHOLD && !confidence) return UNKNOWN;
+      labels.add(confidence ? icon(id) + " " + name + " " + percent(score) : name);
     }
-    return String.join("、", labels);
+    return labels.isEmpty() ? "—" : String.join("  ", labels);
   }
 
-  // Legacy frames contain only [timeMs, text]. Keep that prefix readable by older versions.
   static String display(JSONArray frame) {
-    if (frame == null) return "暂无识别记录";
-    if (frame.length() == 2) return frame.optString(1) + " · 未记录置信度";
-    StringBuilder result = new StringBuilder();
-    if (frame.length() > 3) result.append("原声  ");
-    result.append(describe(frame.optJSONArray(2), true));
-    for (int i = 0; i < Registers.NAMES.length && i + 3 < frame.length(); i++) {
-      result
-          .append('\n')
-          .append(Registers.NAMES[i])
-          .append("  ")
-          .append(describe(frame.optJSONArray(i + 3), true));
+    return display(frame, "原声", Registers.NAMES, -1);
+  }
+
+  static String display(JSONArray frame, String parent, String[] names, int selected) {
+    if (frame == null) return "—";
+    if (frame.length() == 2) {
+      String label = frame.optString(1);
+      if (label.equals(UNKNOWN)) return "—";
+      for (Map.Entry<Integer, String> entry : NAMES.entrySet()) {
+        if (entry.getValue().equals(label)) return icon(entry.getKey()) + " " + label;
+      }
+      return label;
     }
-    return result.toString();
+    if (frame.length() == 3) return describe(frame.optJSONArray(2), true);
+    List<String> rows = new ArrayList<>();
+    for (int i = 0; i <= names.length && i + 2 < frame.length(); i++) {
+      String name = i == 0 ? parent : names[i - 1];
+      rows.add(
+          (selected == i ? "▶ " : "") + name + "  " + describe(frame.optJSONArray(i + 2), true));
+    }
+    return String.join("\n", rows);
   }
 }
