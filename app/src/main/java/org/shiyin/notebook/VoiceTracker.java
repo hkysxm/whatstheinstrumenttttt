@@ -14,6 +14,11 @@ final class VoiceTracker {
   private final double[] lastPitch = new double[3], lastColor = new double[3];
   private final int[] gap = new int[3];
 
+  void reset() {
+    Arrays.fill(lastPitch, 0);
+    Arrays.fill(gap, 0);
+  }
+
   void separate(double[] magnitude, double peak, Registers out) {
     Arrays.fill(strength, 0);
     double power = 0;

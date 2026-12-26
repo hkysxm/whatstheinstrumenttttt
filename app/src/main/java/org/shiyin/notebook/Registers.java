@@ -31,6 +31,12 @@ final class Registers {
     for (int i = 0; i < SIZE; i++) window[i] = Math.sin(Math.PI * (i + .5) / SIZE);
   }
 
+  void reset() {
+    Arrays.fill(previous, (short) 0);
+    for (double[] tail : tails) Arrays.fill(tail, 0);
+    if (tracker != null) tracker.reset();
+  }
+
   // Output is aligned to the previous hop. Pass a zero-length final block to drain the tail.
   void process(short[] next, int count) {
     for (int i = 0; i < HOP; i++) {

@@ -110,24 +110,20 @@ final class Analysis {
     }
   }
 
-  private double energy(short[] pcm) {
-    double sum = 0;
-    for (int i = 0; i < used; i++) sum += pcm[i] * pcm[i];
-    return sum;
+  static JSONArray frame(long start, JSONArray mix) throws JSONException {
+    return new JSONArray()
+        .put(start * 1000 / Wave.RATE)
+        .put(Recognition.describe(mix, false))
+        .put(mix);
   }
 
   private void analyze(Wave[] files) throws IOException, JSONException {
-    JSONArray mix = model.identify(channels[0], used);
-    JSONArray frame =
-        new JSONArray()
-            .put(samples * 1000 / Wave.RATE)
-            .put(Recognition.describe(mix, false))
-            .put(mix);
-    // Suppress near-silent leakage below -24 dB relative to the original window.
-    double floor = energy(channels[0]) * .004;
-    for (int i = 1; i < channels.length; i++) {
-      frame.put(energy(channels[i]) > floor ? model.identify(channels[i], used) : new JSONArray());
-    }
+    // Reserve time for microphone reads, even on slower devices. Offline scans have no limit.
+    long deadline = listener == null ? Long.MAX_VALUE : System.nanoTime() + 450_000_000L;
+    JSONArray frame = frame(samples, model.identify(channels[0], used, deadline, 0));
+    double power = Polyphony.energy(channels[0], used);
+    for (int i = 1; i < channels.length; i++)
+      frame.put(model.identify(channels[i], used, deadline, power));
     for (int i = 0; i < channels.length; i++) {
       if (files[i] != null) files[i].write(channels[i], used);
     }

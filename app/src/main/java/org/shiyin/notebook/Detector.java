@@ -12,7 +12,7 @@ final class Detector implements AutoCloseable {
   private final Interpreter model;
   private final boolean boost;
   final float[] samples;
-  private final float[][] scores = new float[1][521];
+  private final Polyphony polyphony;
 
   Detector(AssetManager assets, boolean boost) throws IOException {
     this.boost = boost;
@@ -25,14 +25,25 @@ final class Detector implements AutoCloseable {
               new Interpreter.Options().setNumThreads(2));
     }
     samples = new float[model.getInputTensor(0).numElements()];
+    polyphony = new Polyphony(samples.length, this::predict);
   }
 
   JSONArray identify(short[] pcm, int count) throws JSONException {
+    return identify(pcm, count, Long.MAX_VALUE, 0);
+  }
+
+  JSONArray identify(short[] pcm, int count, long deadline, double parentPower)
+      throws JSONException {
+    return Recognition.select(polyphony.score(pcm, count, deadline, parentPower, boost));
+  }
+
+  private float[] predict(short[] pcm, int count) {
     float scale = (float) ((boost ? QuietGain.factor(pcm, 0, count) : 1) / 32768);
     for (int i = 0; i < count; i++) samples[i] = pcm[i] * scale;
     Arrays.fill(samples, count, samples.length, 0);
+    float[][] scores = new float[1][521];
     model.run(samples, scores);
-    return Recognition.select(scores[0]);
+    return scores[0];
   }
 
   public void close() {
