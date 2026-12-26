@@ -33,16 +33,21 @@ public final class Studio extends Activity {
   private static final String[] BASE_NAMES = {"原声", "谐波声部", "打击声部"};
   private File root, current, exportFile;
   private JSONObject info;
-  private Session session;
+  private Session session, separating;
+  private JSONArray timeline;
+  private int voice;
+  private boolean separated;
   private MediaPlayer player;
-  private LinearLayout page, library, editor;
-  private TextView live, title, at, details;
+  private BoostedWave playbackSource;
+  private boolean exportBoost;
+  private LinearLayout page, library, editor, controls;
+  private TextView live, title, at, details, libraryTitle;
   private JSONArray shownFrame;
   private SeekBar seek;
   private InstrumentBand band;
-  private Button record, play, theme;
-  private CheckBox suppress, ensemble;
-  private Spinner stem;
+  private Button record, play, theme, split, exportButton;
+  private CheckBox suppress, ensemble, boost;
+  private Spinner stem, voices;
   private boolean dragging;
   private int position, track;
   private final Runnable tick =
@@ -120,7 +125,7 @@ public final class Studio extends Activity {
     if (themeIndex != 0) return;
     boolean changed = appliedNight != (config.uiMode & Configuration.UI_MODE_NIGHT_MASK);
     // Recreating an Activity while capturing would interrupt the microphone.
-    if (session != null) changeThemeAfterCapture = changed;
+    if (session != null || separating != null) changeThemeAfterCapture = changed;
     else if (changed) recreate();
   }
 
@@ -145,16 +150,29 @@ public final class Studio extends Activity {
     theme.setContentDescription("外观，" + THEMES[themeIndex]);
     suppress = new CheckBox(this);
     suppress.setEnabled(NoiseSuppressor.isAvailable());
-    suppress.setText(suppress.isEnabled() ? "环境降噪（默认原声）" : "原声 · 设备未提供可控降噪");
+    suppress.setText("环境降噪");
+    if (!suppress.isEnabled()) suppress.setVisibility(View.GONE);
     page.addView(suppress);
     ensemble = new CheckBox(this);
-    ensemble.setText("交响乐模式 · 分析低、中、高声部");
+    ensemble.setText("交响乐模式");
     ensemble.setChecked(options.getBoolean("ensemble", false));
     ensemble.setOnCheckedChangeListener(
         (view, enabled) -> options.edit().putBoolean("ensemble", enabled).apply());
     page.addView(ensemble);
-    record = button(page, "开始识别并录音", this::toggleRecord);
-    live = label(page, "麦克风待机", 17);
+    boost = new CheckBox(this);
+    boost.setText("小音量增强");
+    boost.setChecked(options.getBoolean("boost", true));
+    boost.setOnCheckedChangeListener(
+        (view, enabled) -> {
+          options.edit().putBoolean("boost", enabled).apply();
+          updateExportButton();
+          boolean resume = pauseForChange();
+          if (resume) startPlayback();
+        });
+    page.addView(boost);
+    record = button(page, "开始录音", this::toggleRecord);
+    live = label(page, "", 17);
+    live.setVisibility(View.GONE);
     editor = column();
     page.addView(editor);
     title = label(editor, "", 22);
@@ -184,36 +202,68 @@ public final class Studio extends Activity {
           }
         });
     details = label(editor, "", 16);
+    LinearLayout menus = new LinearLayout(this);
+    editor.addView(menus);
     stem = new Spinner(this);
-    editor.addView(stem);
+    stem.setContentDescription("声部");
+    menus.addView(stem, new LinearLayout.LayoutParams(0, -2, 1));
+    voices = new Spinner(this);
+    voices.setContentDescription("分轨");
+    menus.addView(voices, new LinearLayout.LayoutParams(0, -2, 1));
+    voices.setOnItemSelectedListener(
+        new AdapterView.OnItemSelectedListener() {
+          public void onNothingSelected(AdapterView<?> a) {}
+
+          public void onItemSelected(AdapterView<?> a, View v, int index, long id) {
+            if (!separated || voice == index || current == null) return;
+            boolean resume = pauseForChange();
+            voice = index;
+            shownFrame = null;
+            updateLabel();
+            if (resume) startPlayback();
+          }
+        });
     stem.setOnItemSelectedListener(
         new AdapterView.OnItemSelectedListener() {
           public void onNothingSelected(AdapterView<?> a) {}
 
           public void onItemSelected(AdapterView<?> a, View v, int index, long id) {
             if (track == index || current == null) return;
-            boolean resume = player != null && player.isPlaying();
-            if (player != null) position = player.getCurrentPosition();
-            closePlayer();
+            boolean resume = pauseForChange();
             track = index;
+            loadVoices(0);
             if (resume) startPlayback();
           }
         });
-    play = button(editor, "播放", this::togglePlay);
-    button(editor, "重命名", this::rename);
-    button(editor, "导出当前声部 WAV", this::export);
-    button(editor, "删除录音", this::remove);
-    label(page, "录音文件", 23);
+    split = button(editor, "细分声部并识别乐器", this::toggleSplit);
+    controls = column();
+    editor.addView(controls);
+    LinearLayout listen = new LinearLayout(this), manage = new LinearLayout(this);
+    controls.addView(listen);
+    controls.addView(manage);
+    play = button(listen, "播放", this::togglePlay);
+    exportButton = button(listen, "", this::export);
+    updateExportButton();
+    button(manage, "重命名", this::rename);
+    button(manage, "删除录音", this::remove);
+    for (LinearLayout row : new LinearLayout[] {listen, manage}) {
+      for (int i = 0; i < row.getChildCount(); i++)
+        row.getChildAt(i).setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1));
+    }
+    libraryTitle = label(page, "录音文件", 23);
     library = column();
     page.addView(library);
     if (state != null && suppress.isEnabled()) suppress.setChecked(state.getBoolean("noise"));
-    if (state != null && state.getString("export") != null)
+    if (state != null && state.getString("export") != null) {
       exportFile = new File(state.getString("export"));
+      exportBoost = state.getBoolean("exportBoost");
+    }
     String selection = state == null ? null : state.getString("selected");
     refresh(selection == null ? null : new File(root, selection));
     if (current != null && current.getName().equals(selection)) {
       track = Math.min(state.getInt("track"), stem.getCount() - 1);
       stem.setSelection(track);
+      loadVoices(state.getInt("voice"));
       showPosition(Math.min(state.getInt("position"), seek.getMax()));
       if (state.getBoolean("playing")) startPlayback();
     }
@@ -245,12 +295,16 @@ public final class Studio extends Activity {
     Session task = session;
     boolean noise = suppress.isChecked();
     boolean orchestral = ensemble.isChecked();
+    boolean enhance = boost.isChecked();
+    boost.setEnabled(false);
     theme.setEnabled(false);
     ensemble.setEnabled(false);
     suppress.setEnabled(false);
     record.setText("停止并保存");
     editor.setVisibility(View.GONE);
     library.setVisibility(View.GONE);
+    libraryTitle.setVisibility(View.GONE);
+    live.setVisibility(View.VISIBLE);
     live.setText("正在打开麦克风…");
     new Thread(
             () -> {
@@ -263,10 +317,11 @@ public final class Studio extends Activity {
                         root,
                         noise,
                         orchestral,
+                        enhance,
                         s ->
                             runOnUiThread(
                                 () -> {
-                                  if (!isDestroyed()) live.setText(s);
+                                  if (!isDestroyed()) InstrumentIcons.show(live, s);
                                 }));
               } catch (Exception e) {
                 error = e.toString();
@@ -277,13 +332,16 @@ public final class Studio extends Activity {
                   () -> {
                     session = null;
                     if (isDestroyed()) return;
-                    live.setText(failure == null ? "录音已保存" : "录音失败 · " + failure);
+                    live.setVisibility(View.GONE);
+                    if (failure != null) message("录音失败 · " + failure);
                     record.setEnabled(true);
-                    record.setText("开始识别并录音");
+                    record.setText("开始录音");
                     theme.setEnabled(true);
                     ensemble.setEnabled(true);
+                    boost.setEnabled(true);
                     suppress.setEnabled(NoiseSuppressor.isAvailable());
                     library.setVisibility(View.VISIBLE);
+                    libraryTitle.setVisibility(View.VISIBLE);
                     refresh(result);
                     if (changeThemeAfterCapture) recreate();
                   });
@@ -335,14 +393,14 @@ public final class Studio extends Activity {
     if (dir == null) return;
     try {
       info = Session.meta(dir);
-      title.setText(info.getString("name") + " · " + info.optString("mode"));
+      title.setText(info.getString("name"));
       seek.setMax(info.getInt("duration"));
       boolean orchestral = info.optBoolean("ensemble");
       List<String> choices = new ArrayList<>(Arrays.asList(BASE_NAMES));
       if (orchestral) Collections.addAll(choices, Registers.NAMES);
       stem.setAdapter(
           new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, choices));
-      band.setLabels(info.optJSONArray("labels"), seek.getMax(), orchestral);
+      loadVoices(0);
       showPosition(0);
     } catch (Exception e) {
       message(e.toString());
@@ -355,7 +413,7 @@ public final class Studio extends Activity {
   }
 
   private void updateLabel() {
-    JSONArray labels = info.optJSONArray("labels");
+    JSONArray labels = timeline;
     JSONArray frame = null;
     if (labels != null) {
       int lo = 0, hi = labels.length();
@@ -369,7 +427,13 @@ public final class Studio extends Activity {
     band.setPosition(position);
     if (frame != shownFrame || frame == null) {
       shownFrame = frame;
-      details.setText(Recognition.display(frame));
+      int selected =
+          track >= BASE_FILES.length ? track - BASE_FILES.length + 1 : track == 0 ? 0 : -1;
+      String text =
+          separated
+              ? Recognition.display(frame, stemName(), VoiceTracker.NAMES, voice)
+              : Recognition.display(frame, "原声", Registers.NAMES, selected);
+      InstrumentIcons.show(details, text);
     }
     at.setText(clock(position) + " / " + clock(seek.getMax()));
   }
@@ -380,10 +444,25 @@ public final class Studio extends Activity {
     updateLabel();
   }
 
+  private boolean pauseForChange() {
+    if (player == null) return false;
+    boolean resume = player.isPlaying();
+    if (resume) showPosition(player.getCurrentPosition());
+    closePlayer();
+    return resume;
+  }
+
   private void closePlayer() {
     if (player != null) {
       player.release();
       player = null;
+    }
+    if (playbackSource != null) {
+      try {
+        playbackSource.close();
+      } catch (IOException ignored) {
+      }
+      playbackSource = null;
     }
     if (play != null) play.setText("播放");
   }
@@ -396,17 +475,143 @@ public final class Studio extends Activity {
     } else startPlayback();
   }
 
-  private File trackFile() {
+  private String stemName() {
+    return track < BASE_NAMES.length
+        ? BASE_NAMES[track]
+        : Registers.NAMES[track - BASE_NAMES.length];
+  }
+
+  private File sourceFile() {
     return new File(
         current,
         track < BASE_FILES.length ? BASE_FILES[track] : Registers.FILES[track - BASE_FILES.length]);
+  }
+
+  private File trackFile() {
+    File source = sourceFile();
+    return voice == 0 ? source : new File(Session.details(source), VoiceTracker.FILES[voice - 1]);
+  }
+
+  private void loadVoices(int selection) {
+    File dir = Session.details(sourceFile());
+    separated = false;
+    voice = 0;
+    timeline = info.optJSONArray("labels");
+    int rows = info.optBoolean("ensemble") ? 1 + Registers.NAMES.length : 1;
+    if (dir.isDirectory()) {
+      try {
+        JSONArray frames = Session.meta(dir).getJSONArray("labels");
+        for (String file : VoiceTracker.FILES) {
+          if (!new File(dir, file).isFile()) throw new IOException("分轨文件缺失");
+        }
+        timeline = frames;
+        rows = 1 + VoiceTracker.NAMES.length;
+        List<String> menu = new ArrayList<>();
+        menu.add("全部");
+        Collections.addAll(menu, VoiceTracker.NAMES);
+        voice = Math.max(0, Math.min(selection, menu.size() - 1));
+        voices.setAdapter(
+            new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, menu));
+        voices.setSelection(voice);
+        separated = true;
+      } catch (Exception e) {
+        message("无法读取分轨，可移除后重新分析");
+      }
+    }
+    voices.setVisibility(separated ? View.VISIBLE : View.GONE);
+    split.setText(dir.isDirectory() ? "移除当前分轨" : "细分声部并识别乐器");
+    band.setLabels(timeline, seek.getMax(), rows);
+    shownFrame = null;
+    updateLabel();
+  }
+
+  private void toggleSplit() {
+    if (separating != null) {
+      separating.running = false;
+      split.setEnabled(false);
+      split.setText("正在取消…");
+      return;
+    }
+    File source = sourceFile();
+    File directory = Session.details(source);
+    if (directory.isDirectory()) {
+      new AlertDialog.Builder(this)
+          .setMessage("移除「" + stemName() + "」的分轨和分析结果？原录音和其他声部会保留。")
+          .setNegativeButton("取消", null)
+          .setPositiveButton(
+              "移除",
+              (dialog, which) -> {
+                pauseForChange();
+                try {
+                  Session.erase(directory);
+                } catch (IOException e) {
+                  message(e.toString());
+                }
+                loadVoices(0);
+              })
+          .show();
+      return;
+    }
+    pauseForChange();
+    boolean enhance = boost.isChecked();
+    Session task = new Session();
+    separating = task;
+    setAnalyzing(true);
+    split.setText("分析中 · 取消");
+    new Thread(
+            () -> {
+              String error = null;
+              try {
+                task.separate(
+                    getApplicationContext(),
+                    source,
+                    enhance,
+                    text ->
+                        runOnUiThread(
+                            () -> {
+                              if (!isDestroyed() && task.running && separating == task)
+                                split.setText(text + " · 取消");
+                            }));
+              } catch (Exception e) {
+                if (task.running) error = e.toString();
+              }
+              String failure = error;
+              runOnUiThread(
+                  () -> {
+                    separating = null;
+                    if (isDestroyed()) return;
+                    setAnalyzing(false);
+                    if (failure != null) message("分析失败 · " + failure);
+                    loadVoices(0);
+                    if (changeThemeAfterCapture) recreate();
+                  });
+            },
+            "voice-analysis")
+        .start();
+  }
+
+  private void setAnalyzing(boolean busy) {
+    for (View v : new View[] {theme, record, boost, stem}) v.setEnabled(!busy);
+    controls.setVisibility(busy ? View.GONE : View.VISIBLE);
+    library.setVisibility(busy ? View.GONE : View.VISIBLE);
+    libraryTitle.setVisibility(library.getVisibility());
+    split.setEnabled(true);
+  }
+
+  @Override
+  protected void onDestroy() {
+    if (separating != null) separating.running = false;
+    super.onDestroy();
   }
 
   private void startPlayback() {
     try {
       if (player == null) {
         player = new MediaPlayer();
-        player.setDataSource(trackFile().getPath());
+        if (boost.isChecked()) {
+          playbackSource = new BoostedWave(trackFile());
+          player.setDataSource(playbackSource);
+        } else player.setDataSource(trackFile().getPath());
         player.prepare();
         player.setOnCompletionListener(
             p -> {
@@ -477,14 +682,25 @@ public final class Studio extends Activity {
         .show();
   }
 
+  private void updateExportButton() {
+    exportButton.setText(boost.isChecked() ? "导出增强 WAV" : "导出 WAV");
+  }
+
   private void export() {
     exportFile = trackFile();
+    exportBoost = boost.isChecked();
     Intent pick =
         new Intent(Intent.ACTION_CREATE_DOCUMENT)
             .addCategory(Intent.CATEGORY_OPENABLE)
             .setType("audio/wav")
             .putExtra(
-                Intent.EXTRA_TITLE, info.optString("name") + "-" + stem.getSelectedItem() + ".wav");
+                Intent.EXTRA_TITLE,
+                info.optString("name")
+                    + "-"
+                    + stemName()
+                    + (voice > 0 ? "-" + VoiceTracker.NAMES[voice - 1] : "")
+                    + (exportBoost ? "-增强" : "")
+                    + ".wav");
     startActivityForResult(pick, 2);
   }
 
@@ -497,13 +713,18 @@ public final class Studio extends Activity {
         || data.getData() == null
         || exportFile == null) return;
     File source = exportFile;
+    boolean enhance = exportBoost;
     Uri target = data.getData();
     exportFile = null;
     new Thread(
             () -> {
               try (OutputStream out = getContentResolver().openOutputStream(target, "wt")) {
                 if (out == null) throw new IOException("无法打开目标文件");
-                Files.copy(source.toPath(), out);
+                if (enhance) {
+                  try (BoostedWave wave = new BoostedWave(source)) {
+                    wave.copyTo(out);
+                  }
+                } else Files.copy(source.toPath(), out);
                 runOnUiThread(() -> message("WAV 已导出"));
               } catch (Exception e) {
                 runOnUiThread(() -> message(e.toString()));
@@ -520,9 +741,13 @@ public final class Studio extends Activity {
       b.putString("selected", current.getName());
       b.putInt("position", position);
       b.putInt("track", track);
+      b.putInt("voice", voice);
       b.putBoolean("playing", player != null && player.isPlaying());
     }
-    if (exportFile != null) b.putString("export", exportFile.getPath());
+    if (exportFile != null) {
+      b.putString("export", exportFile.getPath());
+      b.putBoolean("exportBoost", exportBoost);
+    }
   }
 
   @Override

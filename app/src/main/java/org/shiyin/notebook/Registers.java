@@ -18,15 +18,23 @@ final class Registers {
   private final double[][] masks = new double[NAMES.length][HOP + 1];
   private final double[][] tails = new double[NAMES.length][HOP];
   private final short[] previous = new short[HOP];
-  final short[][] parts = new short[NAMES.length][HOP];
+  private final VoiceTracker tracker;
+  final short[][] parts;
 
   Registers() {
+    this(null);
+  }
+
+  Registers(VoiceTracker tracker) {
+    this.tracker = tracker;
+    parts = new short[tracker == null ? NAMES.length : VoiceTracker.NAMES.length][HOP];
     for (int i = 0; i < SIZE; i++) window[i] = Math.sin(Math.PI * (i + .5) / SIZE);
   }
 
   // Output is aligned to the previous hop. Pass a zero-length final block to drain the tail.
   void process(short[] next, int count) {
     for (int i = 0; i < HOP; i++) {
+      if (tracker != null) parts[3][i] = previous[i];
       real[i] = previous[i] * window[i];
       previous[i] = i < count ? next[i] : 0;
       real[HOP + i] = previous[i] * window[HOP + i];
@@ -34,7 +42,7 @@ final class Registers {
     Arrays.fill(imaginary, 0);
     Stems.fft(real, imaginary, false);
     findPartials();
-    for (int part = 0; part < parts.length; part++) {
+    for (int part = 0; part < masks.length; part++) {
       for (int k = 0; k < SIZE; k++) {
         int bin = Math.min(k, SIZE - k);
         double mask = masks[part][bin];
@@ -49,6 +57,12 @@ final class Registers {
         tails[part][i] = synthReal[HOP + i] * window[HOP + i];
       }
     }
+    if (tracker != null) {
+      for (int i = 0; i < HOP; i++) {
+        int rest = parts[3][i] - parts[0][i] - parts[1][i] - parts[2][i];
+        parts[3][i] = (short) Math.max(-32768, Math.min(32767, rest));
+      }
+    }
   }
 
   private void findPartials() {
@@ -58,6 +72,10 @@ final class Registers {
     for (int k = 0; k <= HOP; k++) {
       magnitude[k] = Math.hypot(real[k], imaginary[k]);
       peak = Math.max(peak, magnitude[k]);
+    }
+    if (tracker != null) {
+      tracker.separate(magnitude, peak, this);
+      return;
     }
     if (peak == 0) return;
 
@@ -69,15 +87,21 @@ final class Registers {
       double pitch = k + .5 * (c - a) / (2 * b - a - c);
       double hz = pitch * BIN_HZ;
       int part = hz < 220 ? 0 : hz < 523 ? 1 : 2;
-      for (int n = 1; n <= 20 && n * pitch < HOP; n++) {
-        double center = n * pitch;
-        double radius = 2.5 + center * .009;
-        double weight = b / Math.sqrt(n);
-        for (int bin = (int) (center - radius) + 1; bin <= HOP && bin < center + radius; bin++) {
-          double affinity = weight * (1 - Math.abs(bin - center) / radius);
-          masks[part][bin] += affinity;
-          claimed[bin] += affinity;
-        }
+      assign(part, pitch, b);
+    }
+  }
+
+  void assign(int part, double pitch, double b) {
+    for (int n = 1; n <= 20 && n * pitch < HOP; n++) {
+      double center = n * pitch;
+      double radius = 2.5 + center * .009;
+      double weight = b / Math.sqrt(n);
+      // Avoid assigning a nearby note to a weak or absent overtone.
+      if (tracker != null && n > 1) weight = Math.min(weight, magnitude[(int) Math.round(center)]);
+      for (int bin = (int) (center - radius) + 1; bin <= HOP && bin < center + radius; bin++) {
+        double affinity = weight * (1 - Math.abs(bin - center) / radius);
+        masks[part][bin] += affinity;
+        claimed[bin] += affinity;
       }
     }
   }

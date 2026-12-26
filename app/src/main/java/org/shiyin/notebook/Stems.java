@@ -95,7 +95,7 @@ final class Stems {
     try (RandomAccessFile in = new RandomAccessFile(new File(dir, "original.wav"), "r");
         Wave h = new Wave(new File(dir, "harmonic.wav"));
         Wave p = new Wave(new File(dir, "percussion.wav"))) {
-      in.seek(44);
+      in.seek(Wave.HEADER);
       byte[] buf = new byte[2 * H];
       short[] pcm = new short[N], harmonic = new short[H], percussion = new short[H];
       int previous = 0;

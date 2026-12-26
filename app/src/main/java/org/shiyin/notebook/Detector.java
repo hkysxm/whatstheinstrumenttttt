@@ -10,10 +10,12 @@ import org.tensorflow.lite.Interpreter;
 
 final class Detector implements AutoCloseable {
   private final Interpreter model;
+  private final boolean boost;
   final float[] samples;
   private final float[][] scores = new float[1][521];
 
-  Detector(AssetManager assets) throws IOException {
+  Detector(AssetManager assets, boolean boost) throws IOException {
+    this.boost = boost;
     try (AssetFileDescriptor fd = assets.openFd("yamnet.tflite");
         FileInputStream in = new FileInputStream(fd.getFileDescriptor())) {
       model =
@@ -26,7 +28,8 @@ final class Detector implements AutoCloseable {
   }
 
   JSONArray identify(short[] pcm, int count) throws JSONException {
-    for (int i = 0; i < count; i++) samples[i] = pcm[i] / 32768f;
+    float scale = (float) ((boost ? QuietGain.factor(pcm, 0, count) : 1) / 32768);
+    for (int i = 0; i < count; i++) samples[i] = pcm[i] * scale;
     Arrays.fill(samples, count, samples.length, 0);
     model.run(samples, scores);
     return Recognition.select(scores[0]);

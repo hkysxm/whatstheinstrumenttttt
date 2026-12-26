@@ -45,9 +45,9 @@ final class InstrumentBand extends View {
     setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
   }
 
-  void setLabels(JSONArray frames, int millis, boolean ensemble) {
+  void setLabels(JSONArray frames, int millis, int rowCount) {
     duration = millis;
-    rows = ensemble ? 4 : 1;
+    rows = rowCount;
     getLayoutParams().height = Math.round(rows * 9 * density);
     requestLayout();
     segments.clear();

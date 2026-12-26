@@ -17,11 +17,21 @@ final class Session {
 
   static void erase(File dir) throws IOException {
     File[] files = dir.listFiles();
-    if (files != null) for (File f : files) Files.deleteIfExists(f.toPath());
+    if (files != null)
+      for (File f : files) {
+        if (Files.isDirectory(f.toPath(), LinkOption.NOFOLLOW_LINKS)) erase(f);
+        else Files.deleteIfExists(f.toPath());
+      }
     Files.deleteIfExists(dir.toPath());
   }
 
-  File capture(Context context, File root, boolean suppress, boolean ensemble, Listener listener)
+  File capture(
+      Context context,
+      File root,
+      boolean suppress,
+      boolean ensemble,
+      boolean boost,
+      Listener listener)
       throws Exception {
     String id = UUID.randomUUID().toString();
     File tmp = new File(root, "." + id), saved = new File(root, id);
@@ -29,7 +39,7 @@ final class Session {
     AudioRecord mic = null;
     NoiseSuppressor effect = null;
     boolean published = false;
-    try (Detector model = new Detector(context.getAssets())) {
+    try (Detector model = new Detector(context.getAssets(), boost)) {
       AudioManager manager = (AudioManager) context.getSystemService(Context.AUDIO_SERVICE);
       boolean raw =
           "true"
@@ -78,6 +88,7 @@ final class Session {
               .put("duration", total * 1000 / Wave.RATE)
               .put("labels", analysis.labels)
               .put("ensemble", ensemble)
+              .put("boost", boost)
               .put("mode", mode);
       writeMeta(tmp, meta);
       Files.move(tmp.toPath(), saved.toPath(), StandardCopyOption.ATOMIC_MOVE);
@@ -87,6 +98,23 @@ final class Session {
       if (effect != null) effect.release();
       if (mic != null) mic.release();
       if (!published) erase(tmp);
+    }
+  }
+
+  static File details(File source) {
+    return new File(source.getParentFile(), source.getName() + ".voices");
+  }
+
+  void separate(Context context, File source, boolean boost, Listener listener) throws Exception {
+    File tmp = new File(source.getParentFile(), "." + UUID.randomUUID());
+    if (!tmp.mkdir()) throw new IOException("无法创建分轨目录");
+    try (Detector model = new Detector(context.getAssets(), boost)) {
+      JSONArray labels = Analysis.split(source, tmp, model, this, listener);
+      writeMeta(tmp, new JSONObject().put("labels", labels).put("boost", boost));
+      if (running)
+        Files.move(tmp.toPath(), details(source).toPath(), StandardCopyOption.ATOMIC_MOVE);
+    } finally {
+      if (tmp.exists()) erase(tmp);
     }
   }
 

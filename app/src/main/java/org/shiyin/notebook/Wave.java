@@ -4,6 +4,7 @@ import java.io.*;
 import java.nio.*;
 
 final class Wave implements AutoCloseable {
+  static final int HEADER = 44;
   static final int RATE = 16000;
   private final RandomAccessFile out;
   private byte[] buffer = new byte[0];
@@ -11,7 +12,7 @@ final class Wave implements AutoCloseable {
   Wave(File path) throws IOException {
     out = new RandomAccessFile(path, "rw");
     out.setLength(0);
-    out.write(new byte[44]);
+    out.write(new byte[HEADER]);
   }
 
   void write(short[] samples, int count) throws IOException {
@@ -23,8 +24,8 @@ final class Wave implements AutoCloseable {
 
   public void close() throws IOException {
     try {
-      int n = (int) out.length() - 44;
-      ByteBuffer h = ByteBuffer.allocate(44).order(ByteOrder.LITTLE_ENDIAN);
+      int n = (int) out.length() - HEADER;
+      ByteBuffer h = ByteBuffer.allocate(HEADER).order(ByteOrder.LITTLE_ENDIAN);
       h.putInt(0x46464952)
           .putInt(36 + n)
           .putInt(0x45564157)
