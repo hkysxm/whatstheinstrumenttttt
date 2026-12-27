@@ -2,10 +2,11 @@ name: Android APK
 
 on:
   push:
-    branches: [main]
+    branches: [main, signed-apk]
   workflow_dispatch:
 
 permissions:
+  actions: read
   contents: write
 
 concurrency:
@@ -27,7 +28,7 @@ jobs:
           distribution: temurin
           java-version: '21'
 
-      - name: 测试曲风判断、多乐器识别、弱音增益与声部分离
+      - name: 测试录音命名、民乐、曲风、多乐器识别、弱音增益与声部分离
         run: bash tools/test-audio.sh
 
       - name: 构建并校验调试版 APK
@@ -64,4 +65,45 @@ jobs:
             --target "$GITHUB_SHA" --latest \
             --title "拾音手记 · Android 调试版 ${GITHUB_SHA:0:7}" \
             --notes "适用于 Android 8.0 及以上版本。沿用 1.6 本地升级包签名。旧版若签名不同，请先导出重要录音。"
+          echo "[下载 APK](https://github.com/$GITHUB_REPOSITORY/releases/download/$tag/shiyin-debug.apk)" >> "$GITHUB_STEP_SUMMARY"
+
+  signed:
+    if: github.ref == 'refs/heads/signed-apk'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+
+      - name: 校验升级包签名、版本、模型和对应的 main 构建
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          sha=$(git rev-parse HEAD^1)
+          [[ "$(git diff --name-only "$sha" HEAD)" == shiyin-debug.apk ]]
+          [[ "$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)" == "$sha" ]]
+          [[ "$(gh run list --workflow android.yml --branch main --commit "$sha" --limit 1 --json conclusion --jq '.[0].conclusion')" == success ]]
+          bt="$ANDROID_HOME/build-tools/35.0.0"
+          APKSIGNER="$bt/apksigner" bash tools/verify-upgrade.sh shiyin-debug.apk
+          package=$("$bt/aapt" dump badging shiyin-debug.apk | sed -n '1p')
+          code=$(sed -n 's/.*android:versionCode="\([0-9]*\)".*/\1/p' app/src/main/AndroidManifest.xml)
+          [[ "$code" =~ ^[0-9]+$ && "$package" == "package: name='org.shiyin.notebook' versionCode='$code' "* ]]
+          for asset in app/src/main/assets/*; do
+            unzip -p shiyin-debug.apk "assets/$(basename "$asset")" | cmp - "$asset"
+          done
+          echo "SOURCE_SHA=$sha" >> "$GITHUB_ENV"
+
+      - name: 发布已签名的升级包
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          [[ "$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)" == "$SOURCE_SHA" ]]
+          tag="android-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          gh release create "$tag" shiyin-debug.apk \
+            --target "$SOURCE_SHA" --latest \
+            --title "拾音手记 · Android 调试版 ${SOURCE_SHA:0:7}" \
+            --notes "适用于 Android 8.0 及以上版本。沿用 1.6 本地升级包签名。旧版 GitHub 1.6 使用不同签名，请保留原应用并先导出重要录音。"
           echo "[下载 APK](https://github.com/$GITHUB_REPOSITORY/releases/download/$tag/shiyin-debug.apk)" >> "$GITHUB_STEP_SUMMARY"

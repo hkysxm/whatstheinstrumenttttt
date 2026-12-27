@@ -21,6 +21,18 @@ git archive "$sha" | tar -x -C "$dir"
     cp build/拾音手记.apk shiyin-debug.apk
 )
 [[ "$(gh api 'repos/{owner}/{repo}/commits/main' --jq .sha)" == "$sha" ]]
-gh release create "android-$run-local" "$dir/shiyin-debug.apk" --target "$sha" --latest \
-    --title "拾音手记 · Android 调试版 ${sha:0:7}" \
-    --notes "适用于 Android 8.0 及以上版本。沿用 1.6 本地升级包签名。旧版若签名不同，请先导出重要录音。"
+# The release branch carries the signed artifact. Its first parent identifies
+# the exact source. Only this new binary is staged, using an isolated index.
+export GIT_INDEX_FILE="$dir/release-index"
+git read-tree "$sha"
+blob=$(git hash-object -w "$dir/shiyin-debug.apk")
+git update-index --add --cacheinfo "100644,$blob,shiyin-debug.apk"
+parents=(-p "$sha")
+previous=$(git ls-remote origin refs/heads/signed-apk)
+if [[ -n "$previous" ]]; then
+    git fetch origin refs/heads/signed-apk
+    parents+=(-p "$(git rev-parse FETCH_HEAD)")
+fi
+commit=$(git commit-tree "$(git write-tree)" "${parents[@]}" -m "拾音手记升级包 ${sha:0:7}")
+git push origin "$commit:refs/heads/signed-apk"
+echo "已提交签名包，等待 GitHub Actions 验证和发布。"
