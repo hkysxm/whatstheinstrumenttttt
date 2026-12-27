@@ -81,7 +81,7 @@
 
 - 已安装同签名的本地升级版可以直接覆盖安装。过去 GitHub 的 1.6 自动构建包用了另一把临时密钥，Android 会拒绝覆盖。请先保留原应用并导出重要录音。卸载会删除私有录音及标签，单独导出的 WAV 不包含识别历史。
 - 若管理员将原 `debug.jks` 的 Base64 内容放入 Actions 仓库密钥 `SHIYIN_DEBUG_KEYSTORE`，工作流会自动发布同签名 APK。请勿将密钥提交到代码仓库。
-- 仓库未配置密钥时，CI 只做构建验证，保留现有下载版本。在有原密钥的环境用 `SHIYIN_CACHE=/path/to/cache bash tools/publish-signed.sh` 等待 CI 成功，再从相同的 main 提交构建、校验和发布。
+- 仓库未配置密钥时，CI 只做构建验证，保留现有下载版本。在有原密钥的环境用 `SHIYIN_CACHE=/path/to/cache bash tools/publish-signed.sh` 等待 CI 成功，再从相同的 main 提交构建升级包。脚本将签名后的 APK 推送至独立的 `signed-apk` 发布分支。Actions 会复核签名、包名、版本号、模型文件及 main 构建状态，再发布到 Releases。
 
 ## 本地构建
 
