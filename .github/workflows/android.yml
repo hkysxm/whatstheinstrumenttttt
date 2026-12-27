@@ -27,7 +27,7 @@ jobs:
           distribution: temurin
           java-version: '21'
 
-      - name: 测试多乐器识别、弱音增益与声部分离
+      - name: 测试曲风判断、多乐器识别、弱音增益与声部分离
         run: bash tools/test-audio.sh
 
       - name: 构建并校验调试版 APK

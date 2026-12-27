@@ -125,7 +125,12 @@ final class Analysis {
   private void analyze(Wave[] files) throws IOException, JSONException {
     // Reserve time for microphone reads, even on slower devices. Offline scans have no limit.
     long deadline = listener == null ? Long.MAX_VALUE : System.nanoTime() + 450_000_000L;
-    JSONArray frame = frame(samples, model.identify(channels[0], used, deadline, 0));
+    // A manual split writes only the derived voices. Do not infer a new genre from them.
+    JSONArray mix =
+        files[0] != null
+            ? model.identifyOriginal(channels[0], used, deadline)
+            : model.identify(channels[0], used);
+    JSONArray frame = frame(samples, mix);
     double power = Polyphony.energy(channels[0], used);
     for (int i = 1; i < channels.length; i++)
       frame.put(model.identify(channels[i], used, deadline, power));
@@ -135,6 +140,9 @@ final class Analysis {
     labels.put(frame);
     samples += used;
     used = 0;
-    if (listener != null) listener.update(Recognition.display(frame));
+    if (listener != null) {
+      listener.update(
+          Recognition.withStyle(model.styles, labels.length() - 1, Recognition.display(frame)));
+    }
   }
 }

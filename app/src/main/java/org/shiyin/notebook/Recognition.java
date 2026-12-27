@@ -49,6 +49,11 @@ final class Recognition {
     return labels.isEmpty() ? "—" : String.join("  ", labels);
   }
 
+  static String withStyle(JSONArray styles, int index, String instruments) {
+    String caption = styles == null ? "" : styles.optString(index, "");
+    return caption.isEmpty() ? instruments : caption + "\n" + instruments;
+  }
+
   static String display(JSONArray frame) {
     return display(frame, "原声", Registers.NAMES, -1);
   }

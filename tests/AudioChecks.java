@@ -226,7 +226,62 @@ public final class AudioChecks {
         "nonmusical signal classified by secondary models");
   }
 
+  private static void checkMusicStyle() {
+    MusicStyle profile = new MusicStyle();
+    int window = 15600;
+    float[] scores = new float[521];
+    scores[132] = .92f;
+    scores[153] = .95f;
+    for (int i = 0; i < 7; i++)
+      check(profile.update(scores, window).isEmpty(), "genre from synth alone");
+    scores[234] = .98f;
+    check(profile.update(scores, window).isEmpty(), "genre from one peak");
+    scores[234] = 0;
+    scores[235] = .07f;
+    check(profile.update(scores, window).isEmpty(), "premature genre");
+    scores[235] = 0;
+    scores[240] = .09f;
+    check(profile.update(scores, window).equals("曲风 · 电子"), "missing electronic subgenres");
+
+    Arrays.fill(scores, 0);
+    scores[132] = .82f;
+    scores[232] = .15f;
+    for (int i = 0; i < 4; i++) profile.update(scores, window);
+    check(profile.update(scores, window).equals("曲风 · 古典"), "stale genre after change");
+    check(profile.update(new float[521], window).isEmpty(), "carried style into silence");
+    check(profile.update(scores, window).isEmpty(), "history leaked across pause");
+    check(profile.update(scores, 120).isEmpty(), "short tail classification");
+
+    scores[232] = 0;
+    scores[211] = .12f;
+    scores[214] = .11f;
+    for (int i = 0; i < 9; i++) check(profile.update(scores, window).isEmpty(), "ambiguous genre");
+    scores[214] = 0;
+    scores[24] = .5f;
+    for (int i = 0; i < 6; i++) profile.update(scores, window);
+    check(profile.update(scores, window).equals("曲风 · 流行　歌声"), "singing replaced genre");
+    scores[30] = .44f;
+    for (int i = 0; i < 5; i++) profile.update(scores, window);
+    check(profile.update(scores, window).equals("曲风 · 流行　疑似合成歌声"), "synthetic voice cue");
+    scores[132] = .02f;
+    for (int i = 0; i < 8; i++)
+      check(profile.update(scores, window).isEmpty(), "classified non-music");
+
+    // Actual quantized outputs from the bundled model on a synthetic electronic pulse.
+    float[] raw = new float[521];
+    raw[132] = .98f;
+    raw[234] = 11 / 256f;
+    check(profile.update(raw, window).isEmpty(), "first window");
+    check(profile.update(raw, window).isEmpty(), "second window");
+    raw[234] = 15 / 256f;
+    check(profile.update(raw, window).equals("曲风 · 电子"), "quantized score range");
+    raw[234] = 0;
+    profile.update(raw, window);
+    check(profile.update(raw, window).isEmpty(), "expired genre evidence");
+  }
+
   public static void main(String[] args) throws Exception {
+    checkMusicStyle();
     checkTimbre();
     checkInstruments();
     checkPolyphony();
@@ -235,6 +290,7 @@ public final class AudioChecks {
     separate(248, 329, 438);
     separate(602, 786, 938);
     System.out.println(
-        "PASS multi-label scoring, isolation, gain, reconstruction and three tones per register");
+        "PASS music styles, multi-label scoring, isolation, gain, reconstruction and three tones"
+            + " per register");
   }
 }

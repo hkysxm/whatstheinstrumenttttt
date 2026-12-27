@@ -13,6 +13,8 @@ final class Detector implements AutoCloseable {
   private final boolean boost;
   final float[] samples;
   private final Polyphony polyphony;
+  private final MusicStyle style = new MusicStyle();
+  final JSONArray styles = new JSONArray();
 
   Detector(AssetManager assets, boolean boost) throws IOException {
     this.boost = boost;
@@ -35,6 +37,14 @@ final class Detector implements AutoCloseable {
               .map(FileChannel.MapMode.READ_ONLY, fd.getStartOffset(), fd.getDeclaredLength()),
           new Interpreter.Options().setNumThreads(2));
     }
+  }
+
+  // Only the original mix advances the style timeline. The genre and singing
+  // labels are untouched by Polyphony's instrument refinements.
+  JSONArray identifyOriginal(short[] pcm, int count, long deadline) throws JSONException {
+    float[] scores = polyphony.score(pcm, count, deadline, 0, boost);
+    styles.put(style.update(scores, count));
+    return Recognition.select(scores);
   }
 
   JSONArray identify(short[] pcm, int count) throws JSONException {
