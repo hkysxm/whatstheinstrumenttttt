@@ -89,6 +89,7 @@ final class Session {
               .put("created", now)
               .put("duration", total * 1000 / Wave.RATE)
               .put("labels", analysis.labels)
+              .put("styles", model.styles)
               .put("ensemble", ensemble)
               .put("stemLabels", true)
               .put("boost", boost)
@@ -132,7 +133,7 @@ final class Session {
               .scan(source, info.optBoolean("ensemble"), voices, null);
       if (!running) return;
       info.put("labels", frames).put("boost", boost);
-      if (!voices) info.put("stemLabels", true);
+      if (!voices) info.put("stemLabels", true).put("styles", model.styles);
       writeMeta(dir, info);
     }
   }

@@ -157,7 +157,7 @@ public final class Studio extends Activity {
     if (!suppress.isEnabled()) suppress.setVisibility(View.GONE);
     page.addView(suppress);
     ensemble = new CheckBox(this);
-    ensemble.setText("交响乐模式");
+    ensemble.setText("交响乐分轨（低、中、高音）");
     ensemble.setChecked(options.getBoolean("ensemble", false));
     ensemble.setOnCheckedChangeListener(
         (view, enabled) -> options.edit().putBoolean("ensemble", enabled).apply());
@@ -419,6 +419,7 @@ public final class Studio extends Activity {
   private void updateLabel() {
     JSONArray labels = timeline;
     JSONArray frame = null;
+    int index = -1;
     if (labels != null) {
       int lo = 0, hi = labels.length();
       while (lo < hi) {
@@ -426,7 +427,10 @@ public final class Studio extends Activity {
         if (labels.optJSONArray(mid).optInt(0) <= position) lo = mid + 1;
         else hi = mid;
       }
-      if (lo > 0) frame = labels.optJSONArray(lo - 1);
+      if (lo > 0) {
+        index = lo - 1;
+        frame = labels.optJSONArray(index);
+      }
     }
     band.setPosition(position);
     if (frame != shownFrame || frame == null) {
@@ -436,7 +440,9 @@ public final class Studio extends Activity {
               ? Recognition.display(frame, stemName(), VoiceTracker.NAMES, voice)
               : Recognition.display(frame, "原声", timelineNames, selectedRow);
       if (!separated && selectedRow < 0) text = stemName() + " · 请重新识别";
-      InstrumentIcons.show(details, text);
+      // Stem and voice rows share the original recording's time intervals.
+      InstrumentIcons.show(
+          details, Recognition.withStyle(info.optJSONArray("styles"), index, text));
     }
     at.setText(clock(position) + " / " + clock(seek.getMax()));
   }

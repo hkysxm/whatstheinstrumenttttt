@@ -74,8 +74,13 @@ final class TrackAnalysis {
           buffer.asShortBuffer().get(pcm, 0, count);
           if (channel == 0) {
             parentPower[i] = Polyphony.energy(pcm, count);
-            if (live == null)
-              frames.put(Analysis.frame((long) i * pcm.length, model.identify(pcm, count)));
+            if (live == null) {
+              JSONArray mix =
+                  voices
+                      ? model.identify(pcm, count)
+                      : model.identifyOriginal(pcm, count, Long.MAX_VALUE);
+              frames.put(Analysis.frame((long) i * pcm.length, mix));
+            }
           } else {
             JSONArray pairs = model.identify(pcm, count, Long.MAX_VALUE, parentPower[i]);
             frames.getJSONArray(i).put(pairs);
