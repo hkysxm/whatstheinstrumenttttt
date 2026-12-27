@@ -85,7 +85,7 @@ final class Session {
       long now = System.currentTimeMillis();
       JSONObject meta =
           new JSONObject()
-              .put("name", "录音 " + android.text.format.DateFormat.format("MM-dd HH:mm:ss", now))
+              .put("name", RecordingNames.defaultTitle(now))
               .put("created", now)
               .put("duration", total * 1000 / Wave.RATE)
               .put("labels", analysis.labels)

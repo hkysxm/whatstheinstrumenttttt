@@ -120,7 +120,9 @@ final class Polyphony {
       }
     }
     if (faint) dropWeakCandidates(scores);
-    return scores;
+    // Votes belong to this full window only. Never reuse them on silence, a short
+    // final fragment, an extremely faint separated track or an expired live pass.
+    return activity != null && !faint ? dynamics.augment(scores, supported) : scores;
   }
 
   private static final int[][] FAMILIES = {

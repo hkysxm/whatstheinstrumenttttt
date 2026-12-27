@@ -43,6 +43,7 @@ final class Instruments {
 
   static List<Integer> select(float[] scores) {
     List<Integer> found = new ArrayList<>();
+    for (int id = Folk.FIRST; id < scores.length; id++) if (scores[id] >= THRESHOLD) found.add(id);
     float peak = 0;
     for (int id : NAMES.keySet()) peak = Math.max(peak, scores[id]);
     // Ignore tiny, often quantized scores. Preserve close low-confidence alternatives.

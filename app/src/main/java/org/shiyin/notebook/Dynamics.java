@@ -11,11 +11,19 @@ final class Dynamics {
   private final float[] features = new float[INPUTS];
 
   private final LabelNetwork network;
+  private final Folk folk;
   private final Trees[] trees;
   private final float[] predictions = new float[23];
 
   Dynamics(InputStream neural, InputStream forest) throws IOException {
-    network = new LabelNetwork(neural, INPUTS, 160, 80, predictions.length, 6);
+    this(neural, forest, null);
+  }
+
+  Dynamics(InputStream neural, InputStream forest, Folk folk) throws IOException {
+    this.folk = folk;
+    try (DataInputStream in = new DataInputStream(new BufferedInputStream(neural))) {
+      network = new LabelNetwork(in, INPUTS, 160, 80, predictions.length, 6, null);
+    }
     trees = new Trees[predictions.length];
     try (DataInputStream in = new DataInputStream(new BufferedInputStream(forest))) {
       if (in.readInt() != INPUTS || in.readInt() != trees.length)
@@ -77,11 +85,16 @@ final class Dynamics {
 
   float[] predict(double[][] spectrum, float[] yamnet) {
     float[] x = extract(spectrum, yamnet);
+    if (folk != null) folk.classify(x);
     for (int i = 0; i < trees.length; i++) predictions[i] = trees[i].predict(x);
     // The network normalizes its input in place, so the trees must run first.
     float[] neural = network.predict(x);
     for (int i = 0; i < trees.length; i++) predictions[i] = .6f * predictions[i] + .4f * neural[i];
     return predictions;
+  }
+
+  float[] augment(float[] scores, boolean[] supported) {
+    return folk == null ? scores : folk.augment(scores, supported);
   }
 
   // YAMNet can recognize these strings even when their attacks vary greatly across

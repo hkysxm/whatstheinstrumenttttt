@@ -31,19 +31,27 @@ jobs:
         run: bash tools/test-audio.sh
 
       - name: 构建并校验调试版 APK
+        id: build
         env:
           SHIYIN_CACHE: ${{ runner.temp }}/shiyin-android
           KEYSTORE_BASE64: ${{ secrets.SHIYIN_DEBUG_KEYSTORE }}
         run: |
           if [[ -n "$KEYSTORE_BASE64" ]]; then
+            export REQUIRE_UPGRADE_SIGNER=1
             mkdir -p "$SHIYIN_CACHE"
             printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$SHIYIN_CACHE/debug.jks"
           fi
           unset KEYSTORE_BASE64
           bash tools/build-debug.sh
-          cp build/拾音手记.apk build/shiyin-debug.apk
+          if [[ "${REQUIRE_UPGRADE_SIGNER:-0}" == 1 ]]; then
+            cp build/拾音手记.apk build/shiyin-debug.apk
+            echo 'publish=true' >> "$GITHUB_OUTPUT"
+          else
+            echo '构建通过。未配置升级密钥，保留现有下载版本。可在保存原密钥的环境运行 tools/publish-signed.sh 完成发布。' >> "$GITHUB_STEP_SUMMARY"
+          fi
 
       - name: 发布到 GitHub Releases
+        if: steps.build.outputs.publish == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -55,5 +63,5 @@ jobs:
           gh release create "$tag" build/shiyin-debug.apk \
             --target "$GITHUB_SHA" --latest \
             --title "拾音手记 · Android 调试版 ${GITHUB_SHA:0:7}" \
-            --notes "适用于 Android 8.0 及以上版本。调试签名可能变化，请在卸载旧版前导出需要保留的录音。"
+            --notes "适用于 Android 8.0 及以上版本。沿用 1.6 本地升级包签名。旧版若签名不同，请先导出重要录音。"
           echo "[下载 APK](https://github.com/$GITHUB_REPOSITORY/releases/download/$tag/shiyin-debug.apk)" >> "$GITHUB_STEP_SUMMARY"

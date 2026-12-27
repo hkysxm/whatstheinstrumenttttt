@@ -3,6 +3,7 @@
 import argparse
 import struct
 from collections import defaultdict
+from contextlib import contextmanager
 from pathlib import Path
 from subprocess import PIPE, Popen, run
 from tempfile import TemporaryDirectory
@@ -14,7 +15,7 @@ import kit
 
 root = Path(__file__).resolve().parents[2] / "app/src/main"
 source = root / "java/org/shiyin/notebook"
-classes = "Wave QuietGain Stems Registers VoiceTracker Polyphony Instruments Timbre LabelNetwork Dynamics".split()
+classes = "Wave QuietGain Stems Registers VoiceTracker Polyphony Instruments Timbre LabelNetwork Dynamics Folk".split()
 
 
 def identify(process, model, pcm):
@@ -60,11 +61,8 @@ def benchmark(process, font, seeds):
         )
 
 
-if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("font", type=Path)
-    parser.add_argument("seeds", type=int, nargs="*", default=[141, 967])
-    args = parser.parse_args()
+@contextmanager
+def pipeline():
     with TemporaryDirectory() as tmp:
         run(
             [
@@ -83,8 +81,19 @@ if __name__ == "__main__":
             stdin=PIPE,
             stdout=PIPE,
         ) as process:
-            benchmark(process, args.font, args.seeds)
-            process.stdin.write(struct.pack(">i", 0))
-            process.stdin.flush()
+            try:
+                yield process
+            finally:
+                process.stdin.write(struct.pack(">i", 0))
+                process.stdin.flush()
             if process.wait():
                 raise RuntimeError("Benchmark failed")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("font", type=Path)
+    parser.add_argument("seeds", type=int, nargs="*", default=[141, 967])
+    args = parser.parse_args()
+    with pipeline() as process:
+        benchmark(process, args.font, args.seeds)
