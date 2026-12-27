@@ -5,9 +5,13 @@ import org.json.*;
 
 final class Recognition {
   static final String UNKNOWN = "未可靠识别";
-  private static final Map<Integer, String> NAMES = Instruments.NAMES;
+  private static final Map<Integer, String> NAMES = new LinkedHashMap<>(Instruments.NAMES);
 
-  // Each pair is [AudioSet ID, raw score]. An empty list denotes an inactive voice.
+  static {
+    for (int i = 0; i < Folk.NAMES.length; i++) NAMES.put(Folk.FIRST + i, Folk.NAMES[i]);
+  }
+
+  // Each pair is [instrument ID, raw score]. An empty list denotes an inactive voice.
   static JSONArray select(float[] scores) throws JSONException {
     JSONArray pairs = new JSONArray();
     for (int id : Instruments.select(scores)) {
@@ -21,6 +25,7 @@ final class Recognition {
   }
 
   private static String icon(int id) {
+    if (id >= Folk.FIRST) return Folk.icon(id);
     if (id < 148) return "🎸";
     if (id < 156) return "🎹";
     if (id == 173) return "🔔";
@@ -43,6 +48,7 @@ final class Recognition {
       double score = pair.optDouble(1, 0);
       if (name == null || score <= 0) continue;
       if (score < Instruments.THRESHOLD && !confidence) continue;
+      if (Folk.presetOnly(id)) name += "音色";
       labels.add(confidence ? icon(id) + " " + name + " " + percent(score) : name);
     }
     if (labels.isEmpty() && !confidence) return UNKNOWN;

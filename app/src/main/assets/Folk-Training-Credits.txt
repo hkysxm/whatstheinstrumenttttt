@@ -1,0 +1,31 @@
+Shiyin Notebook 1.7 — folk timbre model
+
+Only trained weights are included in the application. No samples or
+SoundFonts are distributed. Source revisions, paths and SHA-256 hashes for
+individual samples are recorded in tools/folk/sources.tsv in the source tree.
+
+ElectricPipa-Recordings by Zehui Wu (ZehuiWU2009), stage-3-position
+https://github.com/ZehuiWU2009/ElectricPipa-Recordings/tree/bab1608d1f87b65f2649151823b1390003bc4ea7
+Creative Commons Attribution 4.0 International (CC BY 4.0)
+https://creativecommons.org/licenses/by/4.0/
+Single notes were mixed to mono, resampled, trimmed, normalized and
+augmented with pitch, timing, level, noise and echo variations for feature
+extraction, classifier training and testing. No endorsement is implied.
+
+CC0 1.0 sources
+https://creativecommons.org/publicdomain/zero/1.0/
+* AliExpress Erhu https://github.com/sfzinstruments/aliexpress-erhu
+* Guzheng, Pufermufin, Freesound 396868, via
+  https://github.com/sparklecatta-lang/XSXB-Band-Samples (guzheng only)
+* C Dizi, Hypnotriod, Freesound pack 21613, via
+  https://github.com/guohub8080/expub-soundfont (dizi bank)
+* Versilian Community Sample Library and Versilian Studios Chamber
+  Orchestra Community Edition, Sam Gossner and contributors
+  https://github.com/sgossner/VCSL
+  https://github.com/sgossner/VSCO-2-CE
+
+GeneralUser GS, S. Christian Collins, via expub-soundfont
+https://github.com/guohub8080/expub-soundfont/blob/a952be51332e5596f3a1c54f8ccf3329ac5b85df/licenses/GeneralUser-GS-LICENSE.txt
+
+FluidR3 GM and MuseScore General
+See Timbre-Training-Credits.txt for credits and licenses.

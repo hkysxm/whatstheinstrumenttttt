@@ -16,7 +16,9 @@ final class Timbre {
   private final LabelNetwork model;
 
   Timbre(InputStream source) throws IOException {
-    model = new LabelNetwork(source, input.length, 192, 96, 18, Float.MAX_VALUE);
+    try (DataInputStream in = new DataInputStream(new BufferedInputStream(source))) {
+      model = new LabelNetwork(in, input.length, 192, 96, 18, Float.MAX_VALUE, null);
+    }
     for (int i = 0; i < SIZE; i++) window[i] = .5 - .5 * Math.cos(i * 2 * Math.PI / (SIZE - 1));
     int last = -1, current = -1;
     for (int i = 1; i < HOP; i++) {

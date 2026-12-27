@@ -1,6 +1,9 @@
 package org.shiyin.notebook;
 
+import java.io.*;
 import java.util.Arrays;
+import java.util.HashSet;
+import java.util.Set;
 
 // Host tests for the bundled models, gain and separation. No Android runtime required.
 public final class AudioChecks {
@@ -280,7 +283,74 @@ public final class AudioChecks {
     check(profile.update(raw, window).isEmpty(), "expired genre evidence");
   }
 
+  // These fixtures check the model/ID wiring on known inputs. tools/folk/evaluate.py
+  // separately measures recall and false alarms, including the failed examples.
+  private static void checkFolk() throws IOException {
+    Folk model = new Folk(new FileInputStream("app/src/main/assets/folk.bin"));
+    Set<Integer> seen = new HashSet<>();
+    try (DataInputStream in =
+        new DataInputStream(
+            new BufferedInputStream(new FileInputStream("tests/folk-inputs.bin")))) {
+      for (int i = 0; i < 32; i++) {
+        int expected = in.readInt();
+        float[] features = new float[Dynamics.INPUTS];
+        for (int j = 0; j < features.length; j++) features[j] = in.readFloat();
+        float[] before = features.clone();
+        model.classify(features);
+        check(Arrays.equals(features, before), "folk changed shared input");
+        float[] scores = new float[521];
+        boolean[] supported = new boolean[521];
+        scores[148] = .57f;
+        scores[186] = .13f;
+        supported[186] = true;
+        float[] augmented = model.augment(scores, supported);
+        java.util.List<Integer> result = Instruments.select(augmented);
+        check(result.containsAll(Arrays.asList(148, 186)), "lost another instrument");
+        if (i < 24) {
+          check(
+              result.size() == 3 && result.contains(expected) && seen.add(expected),
+              "folk candidate " + expected);
+          check(augmented[expected] >= .90f, "low confidence");
+        } else {
+          check(
+              expected == -1 && scores == augmented && result.size() == 2,
+              "unexpected folk label on control");
+        }
+      }
+      check(in.read() == -1, "trailing feature rows");
+    }
+    check(seen.contains(142) && seen.contains(143), "old banjo and sitar IDs");
+    for (int id = Folk.FIRST; id < Folk.FIRST + Folk.NAMES.length; id++) {
+      check(seen.contains(id) && !Folk.icon(id).isEmpty(), "missing ID " + id);
+    }
+    try {
+      new Folk(new ByteArrayInputStream(new byte[8]));
+      throw new AssertionError("invalid model accepted");
+    } catch (IOException expected) {
+      // Wrong model version or invalid header.
+    }
+  }
+
+  private static void checkRecordingNames() {
+    long now = 1800000000000L;
+    String title = RecordingNames.defaultTitle(now);
+    check(title.matches("录音_[0-9]{8}_[0-9]{6}_[0-9]{3}"), "unsafe date");
+    check(!title.equals(RecordingNames.defaultTitle(now + 1)), "lost millisecond precision");
+    check(
+        RecordingNames.wav("录音 10-01 19:26:52", "原声", "", false).equals("录音 10-01 19_26_52-原声.wav"),
+        "legacy colon");
+    check(RecordingNames.wav(" ... ", "原声", "", false).equals("录音-原声.wav"), "empty title");
+    String wav = RecordingNames.wav("a/\\b:?*\"|<>\t" + "琴🎶".repeat(120), "低音声部", "声线 1", true);
+    check(
+        !wav.matches(".*[\\\\/:?*\"|<>\\p{Cntrl}].*")
+            && wav.endsWith("-低音声部-声线 1-增强.wav")
+            && wav.getBytes(java.nio.charset.StandardCharsets.UTF_8).length <= 240,
+        "export name");
+  }
+
   public static void main(String[] args) throws Exception {
+    checkRecordingNames();
+    checkFolk();
     checkMusicStyle();
     checkTimbre();
     checkInstruments();
@@ -290,7 +360,7 @@ public final class AudioChecks {
     separate(248, 329, 438);
     separate(602, 786, 938);
     System.out.println(
-        "PASS music styles, multi-label scoring, isolation, gain, reconstruction and three tones"
-            + " per register");
+        "PASS recording names, folk timbres, music styles, multi-label scoring, isolation, gain,"
+            + " reconstruction and three tones per register");
   }
 }

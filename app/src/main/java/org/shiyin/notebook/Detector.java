@@ -22,7 +22,7 @@ final class Detector implements AutoCloseable {
     Dynamics dynamics;
     try (InputStream neural = assets.open("fusion.bin");
         InputStream forest = assets.open("trees.bin")) {
-      dynamics = new Dynamics(neural, forest);
+      dynamics = new Dynamics(neural, forest, new Folk(assets.open("folk.bin")));
     }
     model = load(assets, "yamnet.tflite");
     samples = new float[model.getInputTensor(0).numElements()];

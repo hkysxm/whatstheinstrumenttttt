@@ -46,6 +46,7 @@ echo "3db297d54af8e01c6e5618245c956b1d71b6a2b978cb2dedb527173186552676  $src/ass
 echo "0c94a1a6598a072e1536c3cac6eac895db55acbe5763de480c3f986693a88a10  $src/assets/timbre.bin" | sha256sum --check --status
 echo "18ba4485e580af439b26027a38d9f096b5da0bc7862a57aec6122428e4e13a26  $src/assets/fusion.bin" | sha256sum --check --status
 echo "9cac59b032a791918f15b607fab78cf07ef13ae2a7d0c1727d1cd6dd87a40eec  $src/assets/trees.bin" | sha256sum --check --status
+echo "cc43efaf7dd425d837f3b487d4036d0df45cefe3fdfd75b91a7b83c73549baa5  $src/assets/folk.bin" | sha256sum --check --status
 cd "$work"
 mkdir classes
 java com.sun.tools.javac.Main -encoding UTF-8 -source 8 -target 8 -bootclasspath "$bt/core-lambda-stubs.jar:$platform" \
@@ -59,6 +60,10 @@ mv jni lib
 zip -q unsigned.apk classes.dex
 zip -q -r unsigned.apk lib
 "$bt/zipalign" -f 4 unsigned.apk aligned.apk
+if [[ "${REQUIRE_UPGRADE_SIGNER:-0}" == 1 && ! -f "$cache/debug.jks" ]]; then
+    echo "缺少升级签名文件，取消发布构建。" >&2
+    exit 1
+fi
 if [[ ! -f "$cache/debug.jks" ]]; then
     keytool -genkeypair -keystore "$work/debug.jks" -storepass android -keypass android -alias androiddebugkey \
       -keyalg RSA -keysize 2048 -validity 10000 -dname 'CN=Android Debug,O=Android,C=US'
@@ -66,6 +71,9 @@ if [[ ! -f "$cache/debug.jks" ]]; then
 fi
 "$bt/apksigner" sign --ks "$cache/debug.jks" --ks-pass pass:android --out debug.apk aligned.apk
 "$bt/apksigner" verify --verbose debug.apk
+if [[ "${REQUIRE_UPGRADE_SIGNER:-0}" == 1 ]]; then
+    APKSIGNER="$bt/apksigner" bash "$repo/tools/verify-upgrade.sh" debug.apk
+fi
 "$bt/aapt" dump badging debug.apk | sed -n '1,8p'
 if (( $(stat -c %s debug.apk) > 1000000000 )); then
     echo "::error::APK 超过 1 GB"

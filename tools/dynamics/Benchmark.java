@@ -30,7 +30,7 @@ final class Benchmark {
     Dynamics dynamics;
     try (InputStream network = new FileInputStream("fusion.bin");
         InputStream trees = new FileInputStream("trees.bin")) {
-      dynamics = new Dynamics(network, trees);
+      dynamics = new Dynamics(network, trees, new Folk(new FileInputStream("folk.bin")));
     }
     Polyphony pipeline = new Polyphony(pcm.length, Benchmark::predict, timbre, dynamics);
     while (in.readInt() == pcm.length) {

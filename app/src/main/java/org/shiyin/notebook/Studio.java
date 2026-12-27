@@ -720,12 +720,11 @@ public final class Studio extends Activity {
             .setType("audio/wav")
             .putExtra(
                 Intent.EXTRA_TITLE,
-                info.optString("name")
-                    + "-"
-                    + stemName()
-                    + (voice > 0 ? "-" + VoiceTracker.NAMES[voice - 1] : "")
-                    + (exportBoost ? "-增强" : "")
-                    + ".wav");
+                RecordingNames.wav(
+                    info.optString("name"),
+                    stemName(),
+                    voice > 0 ? VoiceTracker.NAMES[voice - 1] : "",
+                    exportBoost));
     startActivityForResult(pick, 2);
   }
 
