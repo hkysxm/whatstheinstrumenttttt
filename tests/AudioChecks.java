@@ -2,7 +2,7 @@ package org.shiyin.notebook;
 
 import java.util.Arrays;
 
-// Fixed tones exercise the separation and gain without a device or model files.
+// Host tests for the bundled models, gain and separation. No Android runtime required.
 public final class AudioChecks {
   private static void check(boolean value, String message) {
     if (!value) throw new AssertionError(message);
@@ -158,8 +158,72 @@ public final class AudioChecks {
         Math.abs(values[4] - .27772) < .001 && Math.abs(values[14] - .13345) < .001,
         "timbre feature or weight layout");
     float[] scores = new float[521];
-    model.refine(signal, scores, new boolean[521]);
+    model.refine(values, scores, new boolean[521]);
     check(Instruments.select(scores).isEmpty(), "unsupported timbre label");
+
+    Dynamics dynamics;
+    try (java.io.InputStream network =
+            new java.io.FileInputStream("app/src/main/assets/fusion.bin");
+        java.io.InputStream trees = new java.io.FileInputStream("app/src/main/assets/trees.bin")) {
+      dynamics = new Dynamics(network, trees);
+    }
+    scores[132] = .9f;
+    scores[160] = .18f;
+    float[] activity = model.dynamics(dynamics, scores);
+    check(
+        Math.abs(activity[6] - .84245) < .001
+            && Math.abs(activity[11] - .17039) < .001
+            && Math.abs(activity[2] - .04727) < .001,
+        "activity features, weights or tree traversal");
+
+    // Strong evidence of drum components takes precedence over a generic kit.
+    float[] predictions = new float[23];
+    predictions[0] = .56f;
+    predictions[3] = .64f;
+    predictions[19] = .38f;
+    predictions[20] = .32f;
+    predictions[21] = .35f;
+    predictions[22] = .31f;
+    scores[156] = .68f;
+    scores[157] = .52f;
+    scores[153] = .12f;
+    dynamics.refine(predictions, scores, new boolean[521], scores.clone(), false);
+    check(
+        Instruments.select(scores).equals(Arrays.asList(137, 148, 163, 167, 160, 166)),
+        "ordinary accompaniment missing, duplicated, or confused with synth");
+    Arrays.fill(scores, 0);
+    Arrays.fill(predictions, 0);
+    scores[191] = .51f;
+    scores[193] = .07f;
+    predictions[11] = .26f;
+    dynamics.refine(predictions, scores, new boolean[521], scores.clone(), false);
+    check(
+        Instruments.select(scores).equals(Arrays.asList(191, 193)),
+        "suppressed simultaneous woodwinds");
+    Arrays.fill(scores, 0);
+    Arrays.fill(predictions, 0);
+    scores[138] = .25f;
+    scores[186] = .15f;
+    predictions[3] = .45f;
+    dynamics.refine(predictions, scores, new boolean[521], scores.clone(), false);
+    check(
+        Instruments.select(scores).equals(Arrays.asList(137, 138, 186)),
+        "lost acoustic strings when bass dominated the attack");
+    Arrays.fill(scores, 0);
+    Arrays.fill(predictions, 0);
+    scores[156] = .03125f;
+    predictions[21] = .56f;
+    dynamics.refine(predictions, scores, new boolean[521], scores.clone(), true);
+    check(scores[167] == 0, "faint residual mistaken for hi-hat");
+    scores[156] = .22f;
+    dynamics.refine(predictions, scores, new boolean[521], scores.clone(), true);
+    check(Instruments.select(scores).equals(Arrays.asList(167)), "corroborated faint hi-hat lost");
+    Polyphony pipeline =
+        new Polyphony(signal.length, (audio, n) -> new float[521], model, dynamics);
+    check(
+        Instruments.select(pipeline.score(signal, signal.length, Long.MAX_VALUE, 0, true))
+            .isEmpty(),
+        "nonmusical signal classified by secondary models");
   }
 
   public static void main(String[] args) throws Exception {

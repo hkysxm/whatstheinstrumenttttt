@@ -44,6 +44,8 @@ src="$repo/app/src/main"
 echo "10c95ea3eb9a7bb4cb8bddf6feb023250381008177ac162ce169694d05c317de  $src/assets/yamnet.tflite" | sha256sum --check --status
 echo "3db297d54af8e01c6e5618245c956b1d71b6a2b978cb2dedb527173186552676  $src/assets/basic-pitch.tflite" | sha256sum --check --status
 echo "0c94a1a6598a072e1536c3cac6eac895db55acbe5763de480c3f986693a88a10  $src/assets/timbre.bin" | sha256sum --check --status
+echo "18ba4485e580af439b26027a38d9f096b5da0bc7862a57aec6122428e4e13a26  $src/assets/fusion.bin" | sha256sum --check --status
+echo "9cac59b032a791918f15b607fab78cf07ef13ae2a7d0c1727d1cd6dd87a40eec  $src/assets/trees.bin" | sha256sum --check --status
 cd "$work"
 mkdir classes
 java com.sun.tools.javac.Main -encoding UTF-8 -source 8 -target 8 -bootclasspath "$bt/core-lambda-stubs.jar:$platform" \
