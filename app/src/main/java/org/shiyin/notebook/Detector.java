@@ -17,9 +17,14 @@ final class Detector implements AutoCloseable {
   Detector(AssetManager assets, boolean boost) throws IOException {
     this.boost = boost;
     Timbre timbre = new Timbre(assets.open("timbre.bin"));
+    Dynamics dynamics;
+    try (InputStream neural = assets.open("fusion.bin");
+        InputStream forest = assets.open("trees.bin")) {
+      dynamics = new Dynamics(neural, forest);
+    }
     model = load(assets, "yamnet.tflite");
     samples = new float[model.getInputTensor(0).numElements()];
-    polyphony = new Polyphony(samples.length, this::predict, timbre);
+    polyphony = new Polyphony(samples.length, this::predict, timbre, dynamics);
   }
 
   static Interpreter load(AssetManager assets, String name) throws IOException {

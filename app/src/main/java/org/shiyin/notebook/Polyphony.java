@@ -11,13 +11,15 @@ final class Polyphony {
   private final short[] block = new short[Registers.HOP];
   private final Classifier classifier;
   private final Timbre timbre;
+  private final Dynamics dynamics;
   private final Registers split = new Registers(new VoiceTracker());
 
   Polyphony(int window, Classifier classifier) {
-    this(window, classifier, null);
+    this(window, classifier, null, null);
   }
 
-  Polyphony(int window, Classifier classifier, Timbre timbre) {
+  Polyphony(int window, Classifier classifier, Timbre timbre, Dynamics dynamics) {
+    this.dynamics = dynamics;
     this.timbre = timbre;
     this.classifier = classifier;
     voices = new short[3][window];
@@ -76,9 +78,19 @@ final class Polyphony {
     }
     float[] scores = classifier.predict(pcm, count);
     // Avoid interpreting background speech/noise as a weak musical candidate.
-    if (scores[132] < .1f && scores[133] < .05f) {
-      dropWeakCandidates(scores);
-      return scores;
+    boolean music = scores[132] >= .10f || scores[133] >= .05f;
+    if (!music) {
+      for (int id = 156; id <= 173; id++) if (scores[id] >= .03f) music = true;
+      if (!music) {
+        dropWeakCandidates(scores);
+        return scores;
+      }
+    }
+    // Compute both sets of features against this channel before adding voice scores.
+    float[] tone = null, activity = null;
+    if (timbre != null && count == 15600 && System.nanoTime() < deadline) {
+      tone = timbre.predict(pcm);
+      if (dynamics != null) activity = timbre.dynamics(dynamics, scores);
     }
     boolean[] supported = new boolean[scores.length];
     if (count >= Wave.RATE / 4 && System.nanoTime() < deadline) {
@@ -95,8 +107,9 @@ final class Polyphony {
         }
       }
     }
-    if (timbre != null && count == 15600 && System.nanoTime() < deadline)
-      timbre.refine(pcm, scores, supported);
+    float[] confirmed = activity == null ? null : scores.clone();
+    if (tone != null) timbre.refine(tone, scores, supported);
+    if (activity != null) dynamics.refine(activity, scores, supported, confirmed, faint);
     // Suppress weak alternatives to a much stronger, similar timbre. Independently
     // supported instruments (including two instruments in one family) stay visible.
     for (int[] family : FAMILIES) {
